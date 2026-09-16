@@ -11,8 +11,6 @@ This is NOT the project pipeline — it's a deliberately small warmup script.
 Run it directly: `python api_warmup_dummyjson.py`
 """
 
-import time
-
 import requests
 
 BASE_URL = "https://dummyjson.com/products"
