@@ -11,6 +11,8 @@ This is NOT the project pipeline — it's a deliberately small warmup script.
 Run it directly: `python api_warmup_dummyjson.py`
 """
 
+import csv
+import json
 import time
 
 import requests
@@ -19,6 +21,8 @@ BASE_URL = "https://dummyjson.com/products"
 PAGE_SIZE = 20  # dummyjson default page size
 MAX_RETRIES = 3
 TIMEOUT_SECONDS = 5
+CSV_OUTPUT_PATH = "products_extracted.csv"
+JSON_OUTPUT_PATH = "products_extracted.json"
 
 
 def fetch_page(skip: int, limit: int = PAGE_SIZE) -> dict:
@@ -86,6 +90,52 @@ def fetch_all_products() -> list[dict]:
     return all_products
 
 
+def save_to_json(products: list[dict], path: str = JSON_OUTPUT_PATH) -> None:
+    """Save the raw extracted records as JSON, preserving nested structure."""
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(products, f, indent=2)
+    print(f"Saved {len(products)} records to {path}")
+
+
+def save_to_csv(products: list[dict], path: str = CSV_OUTPUT_PATH) -> None:
+    """
+    Save the extracted records as CSV.
+
+    dummyjson products contain nested fields (e.g. 'dimensions', 'reviews',
+    'meta') that don't fit naturally into flat CSV columns. Flatten the
+    top-level scalar fields only, and json-encode anything nested so no
+    data is silently dropped.
+    """
+    if not products:
+        print("No products to save.")
+        return
+
+    # Collect the full set of top-level keys across all records, since not
+    # every record is guaranteed to have identical fields.
+    fieldnames = []
+    for p in products:
+        for key in p.keys():
+            if key not in fieldnames:
+                fieldnames.append(key)
+
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for p in products:
+            row = {}
+            for key in fieldnames:
+                value = p.get(key)
+                # Flatten nested dict/list fields into a JSON string so CSV
+                # stays valid instead of throwing or silently truncating.
+                if isinstance(value, (dict, list)):
+                    row[key] = json.dumps(value)
+                else:
+                    row[key] = value
+            writer.writerow(row)
+
+    print(f"Saved {len(products)} records to {path}")
+
+
 def main():
     products = fetch_all_products()
     print(f"\nFetched {len(products)} products total.\n")
@@ -93,6 +143,10 @@ def main():
     # Peek at a few fields to confirm the extraction actually worked
     for p in products[:5]:
         print(f"  id={p.get('id'):<4} title={p.get('title'):<30} price={p.get('price')}")
+
+    print()
+    save_to_json(products)
+    save_to_csv(products)
 
 
 if __name__ == "__main__":
