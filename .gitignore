@@ -7,3 +7,5 @@ data/raw/
 *.log
 desktop.ini
 data/
+
+*.egg-info/

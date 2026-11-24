@@ -1,6 +1,0 @@
-api
-data_generation
-extract
-ingestion
-load
-transform
