@@ -1,0 +1,112 @@
+"""Tests for src/load.py. They need a reachable PostgreSQL with sql/001_raw_schema.sql applied
+(docker compose up -d); otherwise they are skipped."""
+
+import csv
+import sys
+from pathlib import Path
+
+import psycopg
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import load  # noqa: E402
+
+TEST_PREFIX = "transactions_pytest_"
+
+
+@pytest.fixture()
+def conn():
+    try:
+        c = psycopg.connect(load.get_connection_string(), connect_timeout=3)
+    except psycopg.OperationalError:
+        pytest.skip("PostgreSQL not reachable")
+    load.init_schema(c)
+    c.commit()
+    yield c
+    # clean up only what these tests created
+    c.execute(
+        "DELETE FROM raw.transactions WHERE batch_id IN "
+        "(SELECT batch_id FROM raw.load_log WHERE file_name LIKE %s)",
+        (TEST_PREFIX + "%",),
+    )
+    c.execute("DELETE FROM raw.load_log WHERE file_name LIKE %s", (TEST_PREFIX + "%",))
+    c.commit()
+    c.close()
+
+
+def write_csv(path: Path, rows: list[dict], columns=None) -> Path:
+    columns = columns or load.SOURCE_COLUMNS
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=columns)
+        w.writeheader()
+        w.writerows(rows)
+    return path
+
+
+def row(txn_id: str, **overrides) -> dict:
+    base = {c: "" for c in load.SOURCE_COLUMNS}
+    base.update(transaction_id=txn_id, transaction_date="2025-01-01 10:00:00", quantity="2")
+    base.update(overrides)
+    return base
+
+
+def count_rows(conn, file_name: str) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM raw.transactions t JOIN raw.load_log l USING (batch_id) "
+        "WHERE l.file_name = %s",
+        (file_name,),
+    ).fetchone()[0]
+
+
+def test_load_is_idempotent(conn, tmp_path):
+    f = write_csv(tmp_path / f"{TEST_PREFIX}a.csv", [row("T1"), row("T2")])
+    assert load.load_file(conn, f).status == "loaded"
+    assert load.load_file(conn, f).status == "skipped"
+    assert count_rows(conn, f.name) == 2
+
+
+def test_raw_keeps_dirty_values_and_duplicates(conn, tmp_path):
+    rows = [
+        row("T1", transaction_date="31/13/2025", quantity="-3", unit_price=""),
+        row("T1", customer_id=""),  # duplicate transaction_id must be kept
+    ]
+    f = write_csv(tmp_path / f"{TEST_PREFIX}b.csv", rows)
+    assert load.load_file(conn, f).rows == 2
+    stored = conn.execute(
+        "SELECT transaction_date, quantity, unit_price FROM raw.transactions t "
+        "JOIN raw.load_log l USING (batch_id) WHERE l.file_name = %s ORDER BY source_row_number",
+        (f.name,),
+    ).fetchall()
+    # malformed date and negative qty are kept as text; empty string becomes NULL
+    assert stored[0] == ("31/13/2025", "-3", None)
+
+
+def test_changed_file_is_rejected(conn, tmp_path):
+    f = write_csv(tmp_path / f"{TEST_PREFIX}c.csv", [row("T1")])
+    load.load_file(conn, f)
+    write_csv(f, [row("T1"), row("T2")])  # same name, different content
+    with pytest.raises(RuntimeError, match="content has changed"):
+        load.load_file(conn, f)
+
+
+def test_unknown_column_fails_and_rolls_back(conn, tmp_path):
+    f = write_csv(
+        tmp_path / f"{TEST_PREFIX}d.csv",
+        [{**row("T1"), "surprise": "x"}],
+        columns=[*load.SOURCE_COLUMNS, "surprise"],
+    )
+    with pytest.raises(ValueError, match="unexpected columns"):
+        load.load_file(conn, f)
+    conn.rollback()
+    logged = conn.execute(
+        "SELECT count(*) FROM raw.load_log WHERE file_name = %s", (f.name,)
+    ).fetchone()[0]
+    assert logged == 0  # the failed file was not left half-registered
+
+
+def test_sha256_changes_with_content(tmp_path):
+    a = tmp_path / "a.csv"
+    a.write_text("x")
+    h1 = load.sha256_of(a)
+    a.write_text("y")
+    assert load.sha256_of(a) != h1
