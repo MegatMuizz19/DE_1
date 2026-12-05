@@ -27,6 +27,7 @@ real design decision for your validation phase: decide where those rows go.
 import argparse
 import csv
 import json
+import logging
 import os
 import time
 from datetime import datetime
@@ -46,6 +47,8 @@ DATA_DIR = Path(os.environ.get("DE_DATA_DIR", Path(__file__).resolve().parents[2
 OUTPUT_DIR = DATA_DIR / "extracted"
 WATERMARK_PATH = OUTPUT_DIR / "watermark.json"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+logger = logging.getLogger("extract")
 
 
 # ---------------------------------------------------------------------------
@@ -69,21 +72,21 @@ def fetch_page(session: requests.Session, url: str, params: dict) -> dict:
                 # Client error: retrying the same bad request won't help.
                 raise
             last_error = e
-            print(f"  [attempt {attempt}/{MAX_RETRIES}] server error {status}, retrying...")
+            logger.warning("Attempt %d/%d: server error %s", attempt, MAX_RETRIES, status)
 
         except requests.exceptions.Timeout as e:
             last_error = e
-            print(f"  [attempt {attempt}/{MAX_RETRIES}] timed out, retrying...")
+            logger.warning("Attempt %d/%d: timed out", attempt, MAX_RETRIES)
 
         except requests.exceptions.RequestException as e:
             last_error = e
-            print(
-                f"  [attempt {attempt}/{MAX_RETRIES}] request failed ({e.__class__.__name__}), retrying..."
+            logger.warning(
+                "Attempt %d/%d: request failed (%s)", attempt, MAX_RETRIES, e.__class__.__name__
             )
 
         except ValueError as e:  # response body was not valid JSON
             last_error = e
-            print(f"  [attempt {attempt}/{MAX_RETRIES}] invalid JSON in response, retrying...")
+            logger.warning("Attempt %d/%d: invalid JSON in response", attempt, MAX_RETRIES)
 
         time.sleep(attempt)  # linear backoff: 1s, 2s, 3s
 
@@ -113,7 +116,7 @@ def extract_all(base_url: str, since: Optional[str], page_size: int) -> tuple[li
             if since:
                 params["since"] = since
 
-            print(f"Fetching offset={offset} ...")
+            logger.info("Fetching offset=%s", offset)
             page = fetch_page(session, url, params)
 
             records.extend(page["transactions"])
@@ -191,6 +194,9 @@ def save_batch(records: list[dict], run_ts: str) -> tuple[Path, Path]:
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
     parser = argparse.ArgumentParser(
         description="Incrementally extract transactions from the mock API."
     )
@@ -203,44 +209,44 @@ def main() -> None:
 
     since = None if args.full else load_watermark()
     mode = "FULL load" if since is None else f"INCREMENTAL since {since}"
-    print(f"Mode: {mode}\n")
+    logger.info("Mode: %s", mode)
 
     try:
         records, skipped_malformed = extract_all(args.base_url, since, args.page_size)
     except requests.exceptions.HTTPError as e:
         # 4xx raised straight from fetch_page (e.g. bad `since` value)
-        print(f"\nAPI rejected the request: {e}")
+        logger.error("API rejected the request: %s", e)
         raise SystemExit(1)
     except RuntimeError as e:
         # fetch_page exhausted its retries; the original error is in __cause__
-        print(f"\nExtraction failed after {MAX_RETRIES} attempts: {e.__cause__ or e}")
+        logger.error("Extraction failed after %d attempts: %s", MAX_RETRIES, e.__cause__ or e)
         if isinstance(e.__cause__, requests.exceptions.ConnectionError):
-            print(f"Could not connect to {args.base_url}. Is the mock API running?")
-            print("Start it with: uvicorn src.api.mock_transactions_api:app --port 8000")
+            logger.error("Could not connect to %s. Is the mock API running?", args.base_url)
+            logger.error("Start it with: uvicorn src.api.mock_transactions_api:app --port 8000")
         raise SystemExit(1)
 
-    print(f"\nExtracted {len(records)} records.")
+    logger.info("Extracted %d records", len(records))
     if since and skipped_malformed:
-        print(
-            f"Warning: API skipped {skipped_malformed} rows with unparseable dates "
-            f"(they can only be pulled with --full)."
+        logger.warning(
+            "API skipped %d rows with unparseable dates (they can only be pulled with --full)",
+            skipped_malformed,
         )
 
     if not records:
-        print("Nothing new since the last watermark. Watermark unchanged.")
+        logger.info("Nothing new since the last watermark. Watermark unchanged.")
         return
 
     run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     csv_path, json_path = save_batch(records, run_ts)
-    print(f"Saved -> {csv_path}")
-    print(f"Saved -> {json_path}")
+    logger.info("Saved -> %s", csv_path)
+    logger.info("Saved -> %s", json_path)
 
     newest = newest_valid_date(records)
     if newest is not None:
         save_watermark(newest.isoformat())
-        print(f"Watermark advanced to {newest.isoformat()}")
+        logger.info("Watermark advanced to %s", newest.isoformat())
     else:
-        print("No parseable dates in this batch; watermark unchanged.")
+        logger.warning("No parseable dates in this batch; watermark unchanged.")
 
 
 if __name__ == "__main__":
