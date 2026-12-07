@@ -1,0 +1,13 @@
+# Settings for the extractor (src/ingestion/extract_from_api.py)
+
+[api]
+base_url = "http://127.0.0.1:8000"
+endpoint = "/transactions"
+page_size = 200       # API maximum is 500
+timeout_seconds = 10
+
+[retries]
+max_retries = 3
+
+[paths]
+data_dir = "data"

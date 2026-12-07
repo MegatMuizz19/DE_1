@@ -14,7 +14,7 @@ Each run writes its batch to extracted/transactions_<run_timestamp>.csv and .jso
 
 Usage (start the mock API first: uvicorn src.api.mock_transactions_api:app --port 8000):
 
-    python src/ingestion/extract_from_api.py              # incremental (uses watermark.json if present)
+    python src/ingestion/extract_from_api.py              # incremental (uses watermark.json)
     python src/ingestion/extract_from_api.py --full       # ignore the watermark, pull everything
     python src/ingestion/extract_from_api.py --base-url http://127.0.0.1:8000 --page-size 100
 
@@ -30,26 +30,38 @@ import json
 import logging
 import os
 import time
+import tomllib
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 import requests
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8000"
-ENDPOINT = "/transactions"
-PAGE_SIZE = 200  # API maximum is 500
-MAX_RETRIES = 3
-TIMEOUT_SECONDS = 10
-# Project layout: <root>/src/ingestion/<this file>  ->  state and output go to <root>/data/extracted
-# Override with the DE_DATA_DIR environment variable if your layout differs.
-DATA_DIR = Path(os.environ.get("DE_DATA_DIR", Path(__file__).resolve().parents[2] / "data"))
+logger = logging.getLogger("extract")
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = PROJECT_ROOT / "config.toml"
+
+
+def load_config(path: Path = CONFIG_PATH) -> dict:
+    """Read settings from config.toml and return them as a dictionary."""
+    with open(path, "rb") as f:  # tomllib needs the file opened in binary mode ("rb")
+        return tomllib.load(f)
+
+
+CONFIG = load_config()
+
+DEFAULT_BASE_URL = CONFIG["api"]["base_url"]
+ENDPOINT = CONFIG["api"]["endpoint"]
+PAGE_SIZE = CONFIG["api"]["page_size"]
+TIMEOUT_SECONDS = CONFIG["api"]["timeout_seconds"]
+MAX_RETRIES = CONFIG["retries"]["max_retries"]
+# The DE_DATA_DIR environment variable still overrides the config if you set it.
+_data_dir = os.environ.get("DE_DATA_DIR") or PROJECT_ROOT / CONFIG["paths"]["data_dir"]
+DATA_DIR = Path(_data_dir)
 OUTPUT_DIR = DATA_DIR / "extracted"
 WATERMARK_PATH = OUTPUT_DIR / "watermark.json"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
-
-logger = logging.getLogger("extract")
-
 
 # ---------------------------------------------------------------------------
 # HTTP layer: one page, with retries
