@@ -90,7 +90,10 @@ def health():
 def get_transactions(
     since: Optional[str] = Query(
         None,
-        description="ISO datetime (e.g. 2025-06-01T00:00:00). Only return transactions after this timestamp.",
+        description=(
+            "ISO datetime (e.g. 2025-06-01T00:00:00). "
+            "Only return transactions after this timestamp."
+        ),
     ),
     limit: int = Query(100, ge=1, le=500, description="Max records to return."),
     offset: int = Query(0, ge=0, description="Number of matching records to skip."),
@@ -105,7 +108,10 @@ def get_transactions(
         except ValueError:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid 'since' value: {since!r}. Expected ISO format, e.g. 2025-06-01T00:00:00.",
+                detail=(
+                    f"Invalid 'since' value: {since!r}. "
+                    "Expected ISO format, e.g. 2025-06-01T00:00:00."
+                ),
             )
 
         filtered = []
