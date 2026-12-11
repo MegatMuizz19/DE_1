@@ -24,10 +24,61 @@ logger = logging.getLogger("validate")
 
 # Each rule = a name, a human-readable reason, and a SQL condition that is TRUE
 # for a BAD row. (The SQL is written by us, never by users, so it is safe to embed.)
+# Text that looks like a number such as 12, -3 or 4.50 (used before casting text to numbers).
+NUMBER = "'^-?[0-9]+([.][0-9]+)?$'"
+
+# Each rule = a name, a human-readable reason, and a SQL condition that is TRUE
+# for a BAD row. (The SQL is written by us, never by users, so it is safe to embed.)
 RULES = {
     "missing_customer_id": {
         "reason": "customer_id is empty",
         "bad_when": "customer_id IS NULL OR btrim(customer_id) = ''",
+    },
+    "negative_quantity": {
+        "reason": "quantity is below 0",
+        # The CASE only casts text that looks like a whole number, so a stray value
+        # like 'abc' cannot crash the run.
+        "bad_when": (
+            "CASE WHEN btrim(quantity) ~ '^-?[0-9]+$' THEN btrim(quantity)::int < 0 ELSE false END"
+        ),
+    },
+    "null_price": {
+        "reason": "unit_price is empty",
+        "bad_when": "unit_price IS NULL OR btrim(unit_price) = ''",
+    },
+    "invalid_discount": {
+        "reason": "discount_pct is below 0 or above 100",
+        "bad_when": (
+            "CASE WHEN btrim(discount_pct) ~ '^-?[0-9]+([.][0-9]+)?$' "
+            "THEN btrim(discount_pct)::numeric NOT BETWEEN 0 AND 100 ELSE false END"
+        ),
+    },
+    "unknown_region": {
+        "reason": "region is empty or not one of North, South, East, West, Central",
+        "bad_when": "region IS NULL OR region NOT IN ('North', 'South', 'East', 'West', 'Central')",
+    },
+    "invalid_email": {
+        "reason": "customer_email is empty or not a valid address",
+        "bad_when": (
+            "customer_email IS NULL OR "
+            "customer_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'"
+        ),
+    },
+    "total_amount_mismatch": {
+        "reason": "total_amount does not equal price x quantity x (1 - discount) + shipping",
+        # Only checked when every input is a valid number, quantity is above 0 and the
+        # discount is 0-100. Rows with a bad input are already caught by their own rule.
+        "bad_when": (
+            f"CASE WHEN btrim(unit_price) ~ {NUMBER} AND btrim(quantity) ~ {NUMBER} "
+            f"AND btrim(discount_pct) ~ {NUMBER} AND btrim(shipping_cost) ~ {NUMBER} "
+            f"AND btrim(total_amount) ~ {NUMBER} "
+            "THEN (btrim(quantity)::numeric > 0 "
+            "AND btrim(discount_pct)::numeric BETWEEN 0 AND 100 "
+            "AND abs(btrim(total_amount)::numeric - ("
+            "btrim(unit_price)::numeric * btrim(quantity)::numeric "
+            "* (1 - btrim(discount_pct)::numeric / 100) + btrim(shipping_cost)::numeric)) > 0.01) "
+            "ELSE false END"
+        ),
     },
 }
 
