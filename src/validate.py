@@ -88,6 +88,13 @@ RULES = {
             "([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$'"
         ),
     },
+    "invalid_product_id": {
+        "reason": "product_id is empty or not in ref.products",
+        "bad_when": (
+            "product_id IS NULL OR NOT EXISTS ("
+            "SELECT 1 FROM ref.products p WHERE p.product_id = raw.transactions.product_id)"
+        ),
+    },
 }
 
 
@@ -101,7 +108,7 @@ def run_rule(conn: psycopg.Connection, rule_name: str, rule: dict) -> int:
         FROM raw.transactions
         WHERE {rule["bad_when"]}
         ON CONFLICT (batch_id, source_row_number, rule_name) DO NOTHING
-        """,
+        """,  # type: ignore
         (rule_name, rule["reason"]),
     )
     return result.rowcount
