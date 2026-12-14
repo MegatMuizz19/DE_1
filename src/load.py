@@ -54,6 +54,7 @@ FILE_PATTERN = "transactions_*.csv"
 SOURCE_COLUMNS = [
     "transaction_id",
     "transaction_date",
+    "updated_at",
     "order_status",
     "sales_channel",
     "store_id",

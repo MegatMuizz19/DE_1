@@ -188,6 +188,7 @@ def generate_clean_transactions() -> pd.DataFrame:
             {
                 "transaction_id": f"T{str(i).zfill(6)}",
                 "transaction_date": txn_date.strftime("%Y-%m-%d %H:%M:%S"),
+                "updated_at": txn_date.strftime("%Y-%m-%d %H:%M:%S"),
                 "customer_id": customer["customer_id"],
                 "customer_name": customer["customer_name"],
                 "customer_email": customer["customer_email"],

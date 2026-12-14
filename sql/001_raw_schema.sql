@@ -49,3 +49,6 @@ CREATE TABLE IF NOT EXISTS raw.transactions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_raw_transactions_txn_id ON raw.transactions (transaction_id);
+
+-- Phase 3: when the source last changed this row.
+ALTER TABLE raw.transactions ADD COLUMN IF NOT EXISTS updated_at TEXT;
