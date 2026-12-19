@@ -11,6 +11,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import load  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "ingestion"))
+import extract_from_api as extractor  # noqa: E402
+
 TEST_PREFIX = "transactions_pytest_"
 
 
@@ -132,4 +135,16 @@ def test_watermark_moves_forward_and_never_back(conn, tmp_path):
     old = write_csv(tmp_path / f"{name}_2.csv", [row("T3", updated_at="2025-01-01 00:00:00")])
     load.load_file(conn, old)
     assert newest() == "2025-06-02 09:30:00"  # an older batch cannot pull it backwards
+    conn.execute("DELETE FROM raw.watermark WHERE source_name = %s", (load.SOURCE_NAME,))
+
+
+def test_extractor_reads_the_watermark_from_the_database(conn):
+    conn.execute("DELETE FROM raw.watermark WHERE source_name = %s", (load.SOURCE_NAME,))
+    assert extractor.load_watermark(conn) is None  # nothing loaded yet -> full pull
+
+    conn.execute(
+        "INSERT INTO raw.watermark (source_name, last_watermark) VALUES (%s, %s)",
+        (load.SOURCE_NAME, "2025-06-02 09:30:00"),
+    )
+    assert extractor.load_watermark(conn) == "2025-06-02T09:30:00"  # the API's `since` format
     conn.execute("DELETE FROM raw.watermark WHERE source_name = %s", (load.SOURCE_NAME,))

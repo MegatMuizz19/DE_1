@@ -29,13 +29,18 @@ import csv
 import json
 import logging
 import os
+import sys
 import time
 import tomllib
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+import psycopg
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # so we can import load.py
+from load import SOURCE_NAME, get_connection_string  # noqa: E402
 
 logger = logging.getLogger("extract")
 
@@ -60,8 +65,7 @@ MAX_RETRIES = CONFIG["retries"]["max_retries"]
 _data_dir = os.environ.get("DE_DATA_DIR") or PROJECT_ROOT / CONFIG["paths"]["data_dir"]
 DATA_DIR = Path(_data_dir)
 OUTPUT_DIR = DATA_DIR / "extracted"
-WATERMARK_PATH = OUTPUT_DIR / "watermark.json"
-DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
 
 # ---------------------------------------------------------------------------
 # HTTP layer: one page, with retries
@@ -143,34 +147,12 @@ def extract_all(base_url: str, since: Optional[str], page_size: int) -> tuple[li
 # ---------------------------------------------------------------------------
 
 
-def parse_date(value) -> Optional[datetime]:
-    try:
-        return datetime.strptime(str(value), DATE_FORMAT)
-    except ValueError:
-        return None
-
-
-def load_watermark(path: Path = WATERMARK_PATH) -> Optional[str]:
-    if not path.exists():
-        return None
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f).get("last_watermark")
-
-
-def save_watermark(value: str, path: Path = WATERMARK_PATH) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(
-            {"last_watermark": value, "updated_at": datetime.now().isoformat(timespec="seconds")},
-            f,
-            indent=2,
-        )
-
-
-def newest_valid_date(records: list[dict]) -> Optional[datetime]:
-    """Newest transaction_date among rows whose date actually parses."""
-    parsed = [d for d in (parse_date(r.get("updated_at")) for r in records) if d is not None]
-    return max(parsed) if parsed else None
+def load_watermark(conn: psycopg.Connection) -> Optional[str]:
+    """The newest updated_at loaded so far (ISO text), or None if nothing was loaded yet."""
+    row = conn.execute(
+        "SELECT last_watermark FROM raw.watermark WHERE source_name = %s", (SOURCE_NAME,)
+    ).fetchone()
+    return row[0].isoformat() if row else None
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +201,16 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    since = None if args.full else load_watermark()
+    since = None
+    if not args.full:
+        try:
+            with psycopg.connect(get_connection_string()) as conn:
+                since = load_watermark(conn)
+        except psycopg.Error as e:
+            logger.error("Could not read the watermark from PostgreSQL: %s", str(e).strip())
+            logger.error("Is it running (docker compose up -d) and is sql/001 applied?")
+            raise SystemExit(1)
+
     mode = "FULL load" if since is None else f"INCREMENTAL since {since}"
     logger.info("Mode: %s", mode)
 
@@ -252,13 +243,6 @@ def main() -> None:
     csv_path, json_path = save_batch(records, run_ts)
     logger.info("Saved -> %s", csv_path)
     logger.info("Saved -> %s", json_path)
-
-    newest = newest_valid_date(records)
-    if newest is not None:
-        save_watermark(newest.isoformat())
-        logger.info("Watermark advanced to %s", newest.isoformat())
-    else:
-        logger.warning("No parseable dates in this batch; watermark unchanged.")
 
 
 if __name__ == "__main__":

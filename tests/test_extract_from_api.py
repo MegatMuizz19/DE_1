@@ -43,20 +43,6 @@ def no_sleep(monkeypatch):
     monkeypatch.setattr(extractor.time, "sleep", lambda seconds: None)
 
 
-def test_watermark_round_trip(tmp_path):
-    path = tmp_path / "watermark.json"
-    extractor.save_watermark("2025-12-30T19:32:59", path)
-    assert extractor.load_watermark(path) == "2025-12-30T19:32:59"
-
-
-def test_load_watermark_returns_none_when_file_missing(tmp_path):
-    assert extractor.load_watermark(tmp_path / "nope.json") is None
-
-
-def test_parse_date_returns_none_for_malformed_date():
-    assert extractor.parse_date("not-a-date") is None
-
-
 def test_extract_all_follows_pages_until_done(monkeypatch):
     pages = {
         0: {"transactions": [{"id": 1}, {"id": 2}], "next_offset": 2},
