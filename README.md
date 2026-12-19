@@ -1,16 +1,19 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
-CSV/JSON -> Python -> mock API -> extraction -> PostgreSQL `raw` -> validation -> `quality` + `clean` (Phases 0-2).
+CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> validation -> `quality` + `clean` (Phases 0-3).
 
 ```
 mock API -> extractor -> data/extracted/*.csv -> load.py -> raw.transactions
-                                                              |
-              ref.products (load_reference.py) ---------> validate.py
-                                                              |
-                                          +-------------------+------------------+
-                                          v                                      v
-                                quality.quarantine                      clean.transactions
-                           (bad rows + the rule they broke)      (typed, de-duplicated, fixed)
+    ^                                              |  (same transaction)
+    |  since = bookmark                            v
+    +------------------------------------- raw.watermark
+                                                   |
+              ref.products (load_reference.py) --> validate.py
+                                                   |
+                                  +----------------+-----------------+
+                                  v                                  v
+                        quality.quarantine                  clean.transactions
+                   (bad rows + the rule they broke)   (typed, newest version of each row)
 ```
 
 ## Quick start
@@ -40,8 +43,36 @@ docker exec -it de1_postgres psql -U de_user -d retail -c "select count(*) from 
 ```
 
 If the database volume already existed before a file in `sql/` was added, apply that file manually, e.g.
-`Get-Content sql/004_clean_schema.sql | docker compose exec -T postgres psql -U de_user -d retail`
+`Get-Content sql/001_raw_schema.sql | docker compose exec -T postgres psql -U de_user -d retail`
 (PowerShell) or `python src/load.py --init-schema` for the raw schema.
+
+## Incremental loading (Phase 3)
+
+After the first full load, each run pulls only rows that are new or changed.
+
+- Every row has `updated_at`: when the source last changed it.
+- The **watermark** (bookmark) is the newest `updated_at` loaded so far. It is stored in
+  `raw.watermark`, and only `load.py` moves it, inside the same transaction that loads the rows.
+  So the bookmark can never get ahead of the data, and a failed load loses nothing.
+- The extractor reads the watermark and asks the API for rows with `updated_at >= watermark`.
+  `>=` (not `>`) means rows sharing the boundary timestamp are never missed. The price is that
+  a few rows are pulled again, which is harmless because the validator keeps one copy.
+- `validate.py` keeps the **newest version** of each `transaction_id` (by `updated_at`). If the
+  newest version breaks a rule it is quarantined and the transaction stays out of `clean`; an
+  older good version never takes its place.
+
+Try it with a simulated "new day" (30 new rows, 20 status changes, 1 corrupted update):
+
+```bash
+python src/data_generation/simulate_new_day.py --day 1   # use a higher --day each time
+python src/ingestion/extract_from_api.py                 # no --full: log says INCREMENTAL since ...
+python src/load.py
+python src/validate.py
+docker exec -it de1_postgres psql -U de_user -d retail -c "select * from raw.watermark"
+```
+
+The first incremental run needs at least one batch already loaded; with an empty
+`raw.watermark` the extractor does a full pull.
 
 ## Data quality (Phase 2)
 
@@ -50,7 +81,7 @@ Raw data is never changed. `src/validate.py` checks every raw row against 10 rul
 - **Rejects** rows that break a rule: they are copied to `quality.quarantine` with the rule name and a reason.
   A row can break several rules and then appears once per rule.
 - **Fixes** two problems instead of rejecting: category spelling/casing (`" ELECTRONICS "` -> `Electronics`) and
-  duplicate `transaction_id`s (one copy is kept).
+  repeated `transaction_id`s (only the newest version, by `updated_at`, is kept).
 - **Builds** `clean.transactions`: typed columns, every row traceable to its raw row (`batch_id`, `source_row_number`).
 - **Records** per-rule counts in `quality.check_results`.
 
@@ -63,7 +94,7 @@ Raw data is never changed. `src/validate.py` checks every raw row against 10 rul
 | `unknown_region` | `region` is empty or not North/South/East/West/Central |
 | `invalid_email` | `customer_email` is empty or not shaped like `a@b.c` |
 | `total_amount_mismatch` | `total_amount` != price x quantity x (1 - discount) + shipping |
-| `malformed_date` | `transaction_date` is not `YYYY-MM-DD HH:MM:SS` |
+| `malformed_date` | `transaction_date` is not `YYYY-MM-DD HH:MM:SS` or is not a real date (e.g. `2025-02-30`) |
 | `invalid_product_id` | `product_id` is not in `ref.products` |
 | `unknown_category` | `category` is not a known category (ignoring spaces and casing) |
 
@@ -89,12 +120,12 @@ generator's answer key (`defect_report.json`).
 
 | Path | Purpose |
 |---|---|
-| `src/data_generation/` | Synthetic transactions + injected defects (`defect_report.json` = answer key) |
-| `src/api/` | Mock FastAPI source system |
-| `src/ingestion/` | API extractor (pagination, retries, watermark) |
-| `src/load.py` | Idempotent loader into PostgreSQL `raw` |
+| `src/data_generation/` | Synthetic transactions + injected defects (`defect_report.json` = answer key); `simulate_new_day.py` adds new and changed rows |
+| `src/api/` | Mock FastAPI source system (`since` filters on `updated_at`) |
+| `src/ingestion/` | API extractor (pagination, retries, reads the watermark from the database) |
+| `src/load.py` | Idempotent loader into PostgreSQL `raw`; advances `raw.watermark` |
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
 | `src/validate.py` | Data quality rules, quarantine, and the clean table |
-| `sql/` | DDL: `001` raw, `002` quality, `003` ref, `004` clean (run automatically on first container start) |
-| `tests/` | Extractor, loader and validator tests |
+| `sql/` | DDL: `001` raw (+ watermark), `002` quality, `003` ref, `004` clean (run automatically on first container start) |
+| `tests/` | API, extractor, loader, validator and simulator tests |
 | `Others/` | Early practice files, not part of the pipeline |
