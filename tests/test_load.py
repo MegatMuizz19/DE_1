@@ -110,3 +110,26 @@ def test_sha256_changes_with_content(tmp_path):
     h1 = load.sha256_of(a)
     a.write_text("y")
     assert load.sha256_of(a) != h1
+
+
+def test_watermark_moves_forward_and_never_back(conn, tmp_path):
+    name = "transactions_pytest_wm"
+
+    def newest():
+        return conn.execute(
+            "SELECT last_watermark::text FROM raw.watermark WHERE source_name = %s",
+            (load.SOURCE_NAME,),
+        ).fetchone()[0]
+
+    conn.execute("DELETE FROM raw.watermark WHERE source_name = %s", (load.SOURCE_NAME,))
+    new = write_csv(
+        tmp_path / f"{name}_1.csv",
+        [row("T1", updated_at="2025-06-01 08:00:00"), row("T2", updated_at="2025-06-02 09:30:00")],
+    )
+    load.load_file(conn, new)
+    assert newest() == "2025-06-02 09:30:00"
+
+    old = write_csv(tmp_path / f"{name}_2.csv", [row("T3", updated_at="2025-01-01 00:00:00")])
+    load.load_file(conn, old)
+    assert newest() == "2025-06-02 09:30:00"  # an older batch cannot pull it backwards
+    conn.execute("DELETE FROM raw.watermark WHERE source_name = %s", (load.SOURCE_NAME,))

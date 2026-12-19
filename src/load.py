@@ -49,6 +49,7 @@ DATA_DIR = Path(os.environ.get("DE_DATA_DIR", PROJECT_ROOT / "data"))
 EXTRACTED_DIR = DATA_DIR / "extracted"
 SCHEMA_SQL = PROJECT_ROOT / "sql" / "001_raw_schema.sql"
 FILE_PATTERN = "transactions_*.csv"
+SOURCE_NAME = "transactions"
 
 # Source columns, in the order they are stored in raw.transactions.
 SOURCE_COLUMNS = [
@@ -143,9 +144,28 @@ def load_file(conn: psycopg.Connection, path: Path) -> LoadResult:
         conn.execute(
             "UPDATE raw.load_log SET row_count = %s WHERE batch_id = %s", (row_count, batch_id)
         )
+        advance_watermark(conn, batch_id)
 
     logger.info("Loaded %s -> batch_id=%s, %d rows", file_name, batch_id, row_count)
     return LoadResult(file_name, "loaded", row_count)
+
+
+def advance_watermark(conn: psycopg.Connection, batch_id: int) -> None:
+    """Move the bookmark to the newest valid updated_at in this batch (never backwards)."""
+    conn.execute(
+        """
+        INSERT INTO raw.watermark (source_name, last_watermark)
+        SELECT %s, max(updated_at::timestamp)
+        FROM raw.transactions
+        WHERE batch_id = %s
+          AND updated_at ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]) [0-9:]{8}$'
+        HAVING max(updated_at::timestamp) IS NOT NULL
+        ON CONFLICT (source_name) DO UPDATE
+            SET last_watermark = GREATEST(raw.watermark.last_watermark, EXCLUDED.last_watermark),
+                updated_at = now()
+        """,
+        (SOURCE_NAME, batch_id),
+    )
 
 
 def _copy_rows(conn: psycopg.Connection, path: Path, batch_id: int) -> int:

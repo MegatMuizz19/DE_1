@@ -52,3 +52,13 @@ CREATE INDEX IF NOT EXISTS idx_raw_transactions_txn_id ON raw.transactions (tran
 
 -- Phase 3: when the source last changed this row.
 ALTER TABLE raw.transactions ADD COLUMN IF NOT EXISTS updated_at TEXT;
+
+
+-- Phase 3: the "bookmark". One row per source: the newest updated_at we have loaded.
+-- The loader moves it forward in the same transaction that loads the rows, so the
+-- bookmark can never get ahead of the data.
+CREATE TABLE IF NOT EXISTS raw.watermark (
+    source_name    TEXT        PRIMARY KEY,
+    last_watermark TIMESTAMP   NOT NULL,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
