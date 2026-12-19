@@ -149,6 +149,9 @@ def test_good_row_reaches_clean_with_real_types(db, tmp_path):
         ("invalid_email", {"customer_email": "ann.lee1.example.com"}),
         ("total_amount_mismatch", {"total_amount": "1.00"}),
         ("malformed_date", {"transaction_date": "05-22-2025 22:59"}),
+        ("malformed_date", {"transaction_date": "2025-02-30 10:00:00"}),  # day 30 in February
+        ("malformed_date", {"transaction_date": "2025-02-29 10:00:00"}),  # 2025 is not a leap year
+        ("malformed_date", {"transaction_date": "2025-04-31 10:00:00"}),  # April has 30 days
         ("invalid_product_id", {"product_id": "P9999"}),
         ("unknown_category", {"category": "Furniture"}),
     ],
@@ -160,6 +163,13 @@ def test_each_rule_quarantines_exactly_its_row(db, tmp_path, rule, overrides):
     assert rules_hit(db, "T1") == set()  # the good row is untouched
     clean_ids = [r[0] for r in db.execute("SELECT transaction_id FROM clean.transactions")]
     assert clean_ids == ["T1"]  # and only the good row reached clean
+
+
+def test_leap_day_in_a_leap_year_is_accepted(db, tmp_path):
+    load_rows([good_row("T1", transaction_date="2024-02-29 10:00:00")], tmp_path)
+    validate.main()
+    assert rules_hit(db, "T1") == set()
+    assert db.execute("SELECT count(*) FROM clean.transactions").fetchone()[0] == 1
 
 
 def test_row_with_two_problems_is_flagged_twice(db, tmp_path):

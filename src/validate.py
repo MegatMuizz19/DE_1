@@ -28,6 +28,11 @@ logger = logging.getLogger("validate")
 # Text that looks like a number such as 12, -3 or 4.50 (used before casting text to numbers).
 NUMBER = "'^-?[0-9]+([.][0-9]+)?$'"
 
+# A date text of the right shape: YYYY-MM-DD HH:MM:SS (month 01-12, day 01-31, valid time).
+DATE_SHAPE = (
+    "'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$'"
+)
+
 # Each rule = a name, a human-readable reason, and a SQL condition that is TRUE
 # for a BAD row. (The SQL is written by us, never by users, so it is safe to embed.)
 RULES = {
@@ -82,11 +87,19 @@ RULES = {
         ),
     },
     "malformed_date": {
-        "reason": "transaction_date is empty or not in the format YYYY-MM-DD HH:MM:SS",
+        "reason": "transaction_date is empty, not YYYY-MM-DD HH:MM:SS, or not a real date",
+        # Step 1: the text has the right shape. Step 2 (only then): the day exists in that
+        # month (so 2025-02-30 is rejected; 2024-02-29 is fine because 2024 is a leap year).
         "bad_when": (
-            "transaction_date IS NULL OR transaction_date !~ "
-            "'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]) "
-            "([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$'"
+            "CASE WHEN transaction_date IS NULL THEN true "
+            f"WHEN transaction_date !~ {DATE_SHAPE} THEN true "
+            "ELSE substr(transaction_date, 9, 2)::int > "
+            "CASE substr(transaction_date, 6, 2)::int "
+            "WHEN 2 THEN CASE WHEN (mod(substr(transaction_date, 1, 4)::int, 4) = 0 "
+            "AND mod(substr(transaction_date, 1, 4)::int, 100) <> 0) "
+            "OR mod(substr(transaction_date, 1, 4)::int, 400) = 0 THEN 29 ELSE 28 END "
+            "WHEN 4 THEN 30 WHEN 6 THEN 30 WHEN 9 THEN 30 WHEN 11 THEN 30 ELSE 31 END "
+            "END"
         ),
     },
     "invalid_product_id": {
