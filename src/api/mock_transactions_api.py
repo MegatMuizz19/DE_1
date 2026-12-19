@@ -116,17 +116,17 @@ def get_transactions(
 
         filtered = []
         for t in transactions:
-            parsed = parse_transaction_date(t["transaction_date"])
+            parsed = parse_transaction_date(t["updated_at"])
             if parsed is None:
                 skipped_malformed += 1
                 continue
-            if parsed > since_dt:
+            if parsed >= since_dt:
                 filtered.append(t)
         transactions = filtered
 
     # Keep results ordered so pagination/watermarking behaves predictably.
     # Malformed dates sort last (treated as "unknown" rather than crashing).
-    transactions.sort(key=lambda t: parse_transaction_date(t["transaction_date"]) or datetime.max)
+    transactions.sort(key=lambda t: parse_transaction_date(t["updated_at"]) or datetime.max)
 
     total_matching = len(transactions)
     page = transactions[offset : offset + limit]

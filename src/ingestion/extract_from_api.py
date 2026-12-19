@@ -169,7 +169,7 @@ def save_watermark(value: str, path: Path = WATERMARK_PATH) -> None:
 
 def newest_valid_date(records: list[dict]) -> Optional[datetime]:
     """Newest transaction_date among rows whose date actually parses."""
-    parsed = [d for d in (parse_date(r.get("transaction_date")) for r in records) if d is not None]
+    parsed = [d for d in (parse_date(r.get("updated_at")) for r in records) if d is not None]
     return max(parsed) if parsed else None
 
 
