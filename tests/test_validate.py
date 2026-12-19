@@ -184,6 +184,26 @@ def test_duplicates_are_reduced_to_one_clean_row(db, tmp_path):
     assert clean_ids == ["T1", "T2"]
 
 
+def test_newest_version_wins_even_from_an_older_batch(db, tmp_path):
+    # The file loaded SECOND holds the OLDER version, so batch order alone would pick wrongly.
+    new = good_row("T1", order_status="completed", updated_at="2025-04-02 09:00:00")
+    old = good_row("T1", order_status="pending", updated_at="2025-04-01 09:00:00")
+    load_rows([new], tmp_path, "transactions_pytest_a.csv")
+    load_rows([old], tmp_path, "transactions_pytest_b.csv")
+    validate.main()
+    assert db.execute("SELECT order_status FROM clean.transactions").fetchone()[0] == "completed"
+
+
+def test_bad_newest_version_keeps_the_transaction_out_of_clean(db, tmp_path):
+    old = good_row("T1", updated_at="2025-04-01 09:00:00")
+    new = good_row("T1", quantity="-2", updated_at="2025-04-02 09:00:00")
+    load_rows([old], tmp_path, "transactions_pytest_a.csv")
+    load_rows([new], tmp_path, "transactions_pytest_b.csv")
+    validate.main()
+    assert rules_hit(db, "T1") == {"negative_quantity"}
+    assert db.execute("SELECT count(*) FROM clean.transactions").fetchone()[0] == 0
+
+
 def test_running_twice_changes_nothing(db, tmp_path):
     load_rows([good_row("T1"), good_row("T2", region="XX")], tmp_path)
     validate.main()

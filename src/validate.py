@@ -131,7 +131,12 @@ INSERT INTO clean.transactions (
     unit_price, quantity, discount_pct, shipping_cost, total_amount,
     batch_id, source_row_number
 )
-SELECT DISTINCT ON (r.transaction_id)
+WITH latest AS (                       -- the newest version of each transaction, good or bad
+    SELECT DISTINCT ON (transaction_id) *
+    FROM raw.transactions
+    ORDER BY transaction_id, updated_at DESC NULLS LAST, batch_id DESC, source_row_number
+)
+SELECT
     r.transaction_id, r.transaction_date::timestamp, r.order_status, r.sales_channel,
     r.store_id, r.payment_method,
     r.customer_id, r.customer_name, r.customer_email, r.customer_segment, r.region,
@@ -141,15 +146,13 @@ SELECT DISTINCT ON (r.transaction_id)
     r.unit_price::numeric, r.quantity::int, r.discount_pct::numeric,
     r.shipping_cost::numeric, r.total_amount::numeric,
     r.batch_id, r.source_row_number
-FROM raw.transactions r
+FROM latest r
 JOIN (SELECT DISTINCT category FROM ref.products) cat
     ON lower(cat.category) = lower(btrim(r.category))
-WHERE NOT EXISTS (                     -- skip every row that failed a rule
+WHERE NOT EXISTS (                     -- skip the newest version if it failed a rule
     SELECT 1 FROM quality.quarantine q
     WHERE q.batch_id = r.batch_id AND q.source_row_number = r.source_row_number
 )
--- FIX: if a transaction_id appears more than once, keep one copy (the newest batch)
-ORDER BY r.transaction_id, r.batch_id DESC, r.source_row_number
 """
 
 
