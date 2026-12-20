@@ -11,10 +11,11 @@ dependencies = [
     "faker",
     "psycopg[binary]>=3.1",
     "python-dotenv",
+    "boto3",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "moto[s3]"]
 
 [tool.ruff]
 line-length = 100
