@@ -7,14 +7,16 @@ Client for mock_transactions_api.py. Pulls transactions over HTTP using:
   - pagination        (limit/offset, follows `next_offset` until exhausted)
   - retries           (timeouts / 5xx / connection errors, with backoff;
                        4xx errors are NOT retried)
-  - a watermark       (the newest transaction_date seen so far, persisted in
-                       watermark.json, so the next run only asks for newer rows)
+  - a watermark       (the newest updated_at the loader has stored, read from the
+                       table raw.watermark, so the next run only asks for newer rows)
 
-Each run writes its batch to extracted/transactions_<run_timestamp>.csv and .json.
+Each run writes its batch to data/extracted/transactions_<run_timestamp>.csv and .json,
+then uploads both files to the S3 landing zone (raw/transactions/ in the bucket) when
+S3_BUCKET is set. Use --local-only to skip the upload.
 
 Usage (start the mock API first: uvicorn src.api.mock_transactions_api:app --port 8000):
 
-    python src/ingestion/extract_from_api.py              # incremental (uses watermark.json)
+    python src/ingestion/extract_from_api.py              # incremental (uses raw.watermark)
     python src/ingestion/extract_from_api.py --full       # ignore the watermark, pull everything
     python src/ingestion/extract_from_api.py --base-url http://127.0.0.1:8000 --page-size 100
 
@@ -40,6 +42,7 @@ import psycopg
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # so we can import load.py
+import storage  # noqa: E402
 from load import SOURCE_NAME, get_connection_string  # noqa: E402
 
 logger = logging.getLogger("extract")
@@ -182,6 +185,15 @@ def save_batch(records: list[dict], run_ts: str) -> tuple[Path, Path]:
     return csv_path, json_path
 
 
+def upload_batch(paths: list[Path]) -> None:
+    """Upload batch files to the S3 landing zone. Never overwrites (append-only)."""
+    client = storage.get_client()
+    bucket = storage.get_bucket()
+    storage.check_bucket(client, bucket)
+    for path in paths:
+        storage.upload_new_file(client, bucket, path, storage.landing_key(path.name))
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -198,6 +210,9 @@ def main() -> None:
     parser.add_argument("--page-size", type=int, default=PAGE_SIZE)
     parser.add_argument(
         "--full", action="store_true", help="Ignore the saved watermark and pull everything."
+    )
+    parser.add_argument(
+        "--local-only", action="store_true", help="Do not upload the batch to the S3 landing zone."
     )
     args = parser.parse_args()
 
@@ -243,6 +258,16 @@ def main() -> None:
     csv_path, json_path = save_batch(records, run_ts)
     logger.info("Saved -> %s", csv_path)
     logger.info("Saved -> %s", json_path)
+
+    if args.local_only or not storage.is_configured():
+        logger.warning("Batch kept locally only (S3 upload skipped).")
+        return
+    try:
+        upload_batch([csv_path, json_path])
+    except (storage.StorageError, storage.ObjectAlreadyExistsError) as e:
+        logger.error("Upload to the landing zone failed: %s", e)
+        logger.error("The watermark did not move, so the next run will extract these rows again.")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

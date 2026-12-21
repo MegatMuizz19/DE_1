@@ -148,3 +148,54 @@ def test_extractor_reads_the_watermark_from_the_database(conn):
     )
     assert extractor.load_watermark(conn) == "2025-06-02T09:30:00"  # the API's `since` format
     conn.execute("DELETE FROM raw.watermark WHERE source_name = %s", (load.SOURCE_NAME,))
+
+
+# --- S3 landing zone (fake S3 via moto; needs Postgres like the tests above) -----------------
+
+
+def test_load_from_s3_loads_new_batches_and_skips_known_ones(conn, tmp_path, monkeypatch):
+    import boto3
+    from moto import mock_aws
+
+    import storage
+
+    for name, value in [
+        ("S3_ENDPOINT_URL", ""),
+        ("S3_BUCKET", "test-landing"),
+        ("S3_ACCESS_KEY", "testing"),
+        ("S3_SECRET_KEY", "testing"),
+    ]:
+        monkeypatch.setenv(name, value)
+
+    with mock_aws():
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="test-landing")
+        client = storage.get_client()
+        a = write_csv(tmp_path / f"{TEST_PREFIX}s3a.csv", [row("T1"), row("T2")])
+        b = write_csv(tmp_path / f"{TEST_PREFIX}s3b.csv", [row("T3")])
+        for f in (a, b):
+            storage.upload_new_file(client, "test-landing", f, storage.landing_key(f.name))
+        # a .json twin and a file outside the landing folder must be ignored
+        (tmp_path / "x.json").write_text("[]")
+        storage.upload_new_file(
+            client,
+            "test-landing",
+            tmp_path / "x.json",
+            storage.landing_key(f"{TEST_PREFIX}s3a.json"),
+        )
+        storage.upload_new_file(client, "test-landing", a, f"elsewhere/{TEST_PREFIX}zzz.csv")
+
+        cache = tmp_path / "cache"
+        first = load.load_from_s3(conn, client, "test-landing", cache)
+        mine = [r for r in first if r.file_name.startswith(TEST_PREFIX)]
+        assert [(r.file_name, r.status, r.rows) for r in mine] == [
+            (f"{TEST_PREFIX}s3a.csv", "loaded", 2),
+            (f"{TEST_PREFIX}s3b.csv", "loaded", 1),
+        ]
+        assert count_rows(conn, f"{TEST_PREFIX}s3a.csv") == 2
+
+        # second run: nothing new, and nothing is downloaded again
+        for f in cache.glob("*"):
+            f.unlink()
+        second = load.load_from_s3(conn, client, "test-landing", cache)
+        assert {r.status for r in second} == {"skipped"}
+        assert list(cache.glob("*")) == []

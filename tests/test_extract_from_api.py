@@ -100,3 +100,34 @@ def test_fetch_page_does_not_retry_client_errors():
         extractor.fetch_page(session, "http://fake", {})
 
     assert session.calls == 1
+
+
+def test_upload_batch_puts_files_in_the_landing_folder(tmp_path, monkeypatch):
+    import boto3
+    from moto import mock_aws
+
+    import storage
+
+    for name, value in [
+        ("S3_ENDPOINT_URL", ""),
+        ("S3_BUCKET", "test-landing"),
+        ("S3_ACCESS_KEY", "testing"),
+        ("S3_SECRET_KEY", "testing"),
+    ]:
+        monkeypatch.setenv(name, value)
+    csv_path = tmp_path / "transactions_20260101_000000.csv"
+    json_path = tmp_path / "transactions_20260101_000000.json"
+    csv_path.write_text("a\n1\n")
+    json_path.write_text("[]")
+
+    with mock_aws():
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="test-landing")
+        extractor.upload_batch([csv_path, json_path])
+        keys = storage.list_keys(storage.get_client(), "test-landing")
+        assert keys == [
+            "raw/transactions/transactions_20260101_000000.csv",
+            "raw/transactions/transactions_20260101_000000.json",
+        ]
+        # landing the same batch again is refused: batches are append-only
+        with pytest.raises(storage.ObjectAlreadyExistsError):
+            extractor.upload_batch([csv_path])

@@ -47,6 +47,8 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger("storage")
 
 DEFAULT_REGION = "us-east-1"
+# Folder (key prefix) inside the bucket where extracted batch files land.
+LANDING_PREFIX = "raw/transactions/"
 
 
 class ObjectAlreadyExistsError(Exception):
@@ -55,6 +57,16 @@ class ObjectAlreadyExistsError(Exception):
 
 class StorageError(Exception):
     """Raised for setup problems (missing settings, unreachable server, missing bucket)."""
+
+
+def is_configured() -> bool:
+    """True when an S3 bucket is set, i.e. the landing zone should be used."""
+    return bool(os.environ.get("S3_BUCKET", "").strip())
+
+
+def landing_key(file_name: str) -> str:
+    """Bucket key for a batch file, e.g. raw/transactions/transactions_20261221_100000.csv"""
+    return f"{LANDING_PREFIX}{file_name}"
 
 
 def get_bucket() -> str:

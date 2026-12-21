@@ -35,6 +35,8 @@ from pathlib import Path
 
 import psycopg
 
+import storage
+
 try:  # optional: read a local .env if python-dotenv is installed
     from dotenv import load_dotenv
 
@@ -200,10 +202,41 @@ def find_files(directory: Path) -> list[Path]:
     return sorted(directory.glob(FILE_PATTERN))
 
 
+def load_from_s3(
+    conn: psycopg.Connection, client, bucket: str, cache_dir: Path
+) -> list[LoadResult]:
+    """Load every CSV batch in the S3 landing zone that raw.load_log does not know yet.
+
+    Batches already loaded are skipped WITHOUT downloading (landed files are append-only,
+    so their content cannot have changed). New ones are downloaded to cache_dir, then loaded
+    with load_file (same all-or-nothing transaction as before).
+    """
+    all_keys = storage.list_keys(client, bucket, storage.LANDING_PREFIX)
+    keys = [k for k in all_keys if k.endswith(".csv")]
+    already = {r[0] for r in conn.execute("SELECT file_name FROM raw.load_log").fetchall()}
+    results: list[LoadResult] = []
+    for key in keys:  # timestamped names sort chronologically
+        name = key.rsplit("/", 1)[-1]
+        if not Path(name).match(FILE_PATTERN):
+            continue
+        if name in already:
+            logger.info("Skipping %s (already loaded)", name)
+            results.append(LoadResult(name, "skipped"))
+            continue
+        local = storage.download_file(client, bucket, key, cache_dir / name)
+        results.append(load_file(conn, local))
+    return results
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Load extracted CSV batches into PostgreSQL raw.")
     parser.add_argument("--file", type=Path, help="Load just this file.")
     parser.add_argument("--dir", type=Path, default=EXTRACTED_DIR, help="Folder of batch files.")
+    parser.add_argument(
+        "--source",
+        choices=["s3", "local"],
+        help="Where batches come from. Default: s3 if S3_BUCKET is set, otherwise local.",
+    )
     parser.add_argument(
         "--init-schema", action="store_true", help="Apply sql/001_raw_schema.sql before loading."
     )
@@ -213,21 +246,37 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
 
-    files = [args.file] if args.file else find_files(args.dir)
-    if not files:
-        logger.warning("No %s files found in %s. Run the extractor first.", FILE_PATTERN, args.dir)
-        return 0
+    source = args.source or ("s3" if storage.is_configured() else "local")
+    if args.file:
+        source = "local"  # --file always means one file on disk
+    files: list[Path] = []
+    if source == "local":
+        files = [args.file] if args.file else find_files(args.dir)
+        if not files:
+            logger.warning(
+                "No %s files found in %s. Run the extractor first.", FILE_PATTERN, args.dir
+            )
+            return 0
 
     try:
         with psycopg.connect(get_connection_string()) as conn:
             if args.init_schema:
                 init_schema(conn)
-            results = [load_file(conn, p) for p in files]
+            if source == "s3":
+                client, bucket = storage.get_client(), storage.get_bucket()
+                storage.check_bucket(client, bucket)
+                logger.info("Reading batches from s3://%s/%s", bucket, storage.LANDING_PREFIX)
+                results = load_from_s3(conn, client, bucket, DATA_DIR / "downloaded")
+                if not results:
+                    logger.warning("No batch files in the landing zone. Run the extractor first.")
+                    return 0
+            else:
+                results = [load_file(conn, p) for p in files]
     except psycopg.OperationalError as e:
         logger.error("Could not connect to PostgreSQL: %s", str(e).strip())
         logger.error("Is it running? Try: docker compose up -d")
         return 1
-    except (RuntimeError, ValueError) as e:
+    except (RuntimeError, ValueError, storage.StorageError) as e:
         logger.error("%s", e)
         return 1
 
