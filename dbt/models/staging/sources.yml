@@ -17,3 +17,8 @@ sources:
     schema: quality
     tables:
       - name: quarantine
+
+  - name: clean
+    schema: clean
+    tables:
+      - name: transactions

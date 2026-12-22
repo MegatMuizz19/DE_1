@@ -1,0 +1,10 @@
+version: 2
+
+models:
+  - name: int_sales_enriched
+    description: One row per valid transaction (newest version).
+    columns:
+      - name: transaction_id
+        data_tests:
+          - unique
+          - not_null
