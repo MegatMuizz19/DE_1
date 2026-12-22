@@ -1,6 +1,6 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
-CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-5).
+CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6).
 Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
 
 ```
@@ -155,13 +155,50 @@ select * from intermediate.int_quality_summary order by rows_failed desc;
 select * from intermediate.int_quarantine where transaction_id = 'T000123';
 ```
 
-## dbt models (Phase 5)
+## dbt models (Phases 5-6)
 
 | Layer | Models | Job |
 |---|---|---|
 | `staging` | `stg_transactions`, `stg_products` | Real data types; no rows removed |
 | `intermediate` | `int_quarantine`, `int_quality_summary`, `int_sales_enriched` | Rules, newest version, clean sales |
-| `marts` | `dim_customers`, `dim_products`, `fct_sales` | Star schema for analysis |
+| `marts` | `fct_sales`, `dim_date`, `dim_customers`, `dim_products`, `dim_location` | Star schema for analysis |
+
+### Star schema
+
+| Table | One row per | `fct_sales` joins on |
+|---|---|---|
+| `fct_sales` | valid sale | |
+| `dim_date` | calendar day | `date_day` |
+| `dim_customers` | customer | `customer_id` |
+| `dim_products` | product | `product_id` |
+| `dim_location` | sales region | `region` |
+
+`fct_sales` keeps every order status. For revenue, use completed orders only:
+
+```sql
+select region, count(*) as sales, round(sum(total_amount), 2) as revenue
+from marts.fct_sales
+where order_status = 'completed'
+group by 1
+order by 3 desc;
+```
+
+### Data tests
+
+`dbt build` also checks the results: unique and filled keys, a `relationships` test for each of
+the four dimensions, allowed values for order status, sales channel and payment method, and a rule
+that only in-store sales have a `store_id`.
+
+### Documentation site
+
+Every table and column is described. To browse the descriptions and the lineage graph:
+
+```bash
+dotenv run -- dbt docs generate --project-dir dbt --profiles-dir dbt
+dotenv run -- dbt docs serve --project-dir dbt --profiles-dir dbt     # http://localhost:8080
+```
+
+![dbt lineage graph](docs/lineage_graph.png)
 
 `dotenv run` loads `.env` first, because dbt does not read it itself. `dbt/profiles.yml` takes the
 connection from those variables. This project uses dbt Core v1, because v2 did not yet support
@@ -188,7 +225,8 @@ the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S
 | `src/storage.py` | S3 helper (upload without overwrite, list, download) and connection check |
 | `src/load.py` | Idempotent loader into PostgreSQL `raw`; advances `raw.watermark` |
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
-| `dbt/` | dbt project: models, data tests and unit tests |
+| `dbt/` | dbt project: models, data tests, unit tests and documentation |
+| `docs/` | Images used in this README |
 | `sql/` | DDL: `001` raw (+ watermark), `003` ref (run automatically on first container start) |
 | `tests/` | API, extractor, loader, dbt pipeline, simulator and storage tests |
 | `Others/` | Early practice files and the retired Python validator |
