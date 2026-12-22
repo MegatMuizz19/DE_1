@@ -2,71 +2,95 @@ version: 2
 
 models:
   - name: dim_customers
-    description: One row per customer.
+    description: One row per customer, with details from the most recent sale.
     columns:
       - name: customer_id
+        description: Identifier of the customer.
         data_tests: [unique, not_null]
       - name: customer_name
+        description: Customer's name (synthetic data).
         data_tests: [not_null]
       - name: customer_email
+        description: Customer's email address (synthetic data).
         data_tests: [not_null]
       - name: customer_segment
+        description: new, regular or premium.
         data_tests: [not_null]
       - name: region
+        description: North, South, East, West or Central.
         data_tests: [not_null]
 
   - name: dim_products
     description: One row per product.
     columns:
       - name: product_id
+        description: Identifier of the product.
         data_tests: [unique, not_null]
       - name: product_name
+        description: Name of the product.
         data_tests: [not_null]
       - name: category
+        description: Product category.
         data_tests: [not_null]
       - name: brand
+        description: Product brand.
         data_tests: [not_null]
       - name: list_price
+        description: Product's price in the reference list.
         data_tests: [not_null]
 
   - name: dim_date
-    description: One row per calendar day.
+    description: One row per calendar day for every full year that has sales.
     columns:
       - name: date_day
+        description: Calendar date. Links fct_sales to dim_date.
         data_tests: [unique, not_null]
       - name: year
+        description: Calendar year.
         data_tests: [not_null]
+      - name: quarter
+        description: Quarter of the year, 1 to 4.
       - name: month
+        description: Month number, 1 to 12.
         data_tests: [not_null]
+      - name: month_name
+        description: Month name.
+      - name: day_of_month
+        description: Day of the month.
+      - name: day_of_week
+        description: 1 is Monday, 7 is Sunday.
       - name: day_name
+        description: Weekday name.
         data_tests: [not_null]
+      - name: is_weekend
+        description: True on Saturday and Sunday.
 
   - name: dim_location
-    description: One row per sales region.
+    description: One row per sales region. The source has no other details about a place.
     columns:
       - name: region
+        description: North, South, East, West or Central.
         data_tests: [unique, not_null]
 
   - name: fct_sales
-    description: One row per valid sale.
+    description: One row per valid sale, in any order status. For revenue, filter order_status = 
+      'completed'.
     columns:
       - name: transaction_id
+        description: Identifier of the sale.
         data_tests: [unique, not_null]
+      - name: transaction_date
+        description: Date and time of the sale.
       - name: date_day
+        description: Calendar date. Links fct_sales to dim_date.
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field: date_day
-      - name: region
-        data_tests:
-          - not_null
-          - relationships:
-              arguments:
-                to: ref('dim_location')
-                field: region
       - name: customer_id
+        description: Identifier of the customer.
         data_tests:
           - not_null
           - relationships:
@@ -74,33 +98,56 @@ models:
                 to: ref('dim_customers')
                 field: customer_id
       - name: product_id
+        description: Identifier of the product.
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_products')
                 field: product_id
+      - name: region
+        description: North, South, East, West or Central.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: region
+      - name: store_id
+        description: Store of an in-store sale. Empty for online and app sales.
       - name: order_status
+        description: completed, returned, cancelled or pending.
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: [completed, returned, cancelled, pending]
       - name: sales_channel
+        description: online, in_store or mobile_app.
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: [online, in_store, mobile_app]
       - name: payment_method
+        description: credit_card, debit_card, cash or e_wallet.
         data_tests:
           - not_null
           - accepted_values:
               arguments:
                 values: [credit_card, debit_card, cash, e_wallet]
       - name: quantity
+        description: Number of units.
         data_tests: [not_null]
       - name: unit_price
+        description: Price per unit charged on the sale.
         data_tests: [not_null]
+      - name: discount_pct
+        description: Discount in percent, 0 to 100.
+      - name: shipping_cost
+        description: Shipping charge.
       - name: total_amount
+        description: unit_price x quantity x (1 - discount_pct / 100) + shipping_cost.
         data_tests: [not_null]
+      - name: updated_at
+        description: When the source system last changed the record. The newest version wins.

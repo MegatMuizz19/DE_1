@@ -1,0 +1,69 @@
+version: 2
+
+models:
+  - name: stg_transactions
+    description: Every raw row with real data types. Nothing is filtered out; a value that cannot be
+      converted is empty.
+    columns:
+      - name: batch_id
+        description: Which load brought the raw row in (see raw.load_log).
+      - name: source_row_number
+        description: Row number inside the loaded file. With batch_id it identifies one raw row.
+      - name: transaction_id
+        description: Identifier of the sale.
+      - name: order_status
+        description: completed, returned, cancelled or pending.
+      - name: sales_channel
+        description: online, in_store or mobile_app.
+      - name: store_id
+        description: Store of an in-store sale. Empty for online and app sales.
+      - name: payment_method
+        description: credit_card, debit_card, cash or e_wallet.
+      - name: customer_id
+        description: Identifier of the customer.
+      - name: customer_name
+        description: Customer's name (synthetic data).
+      - name: customer_email
+        description: Customer's email address (synthetic data).
+      - name: customer_segment
+        description: new, regular or premium.
+      - name: region
+        description: North, South, East, West or Central.
+      - name: product_id
+        description: Identifier of the product.
+      - name: product_name
+        description: Name of the product.
+      - name: category
+        description: Product category.
+      - name: brand
+        description: Product brand.
+      - name: transaction_date
+        description: Date and time of the sale.
+      - name: updated_at
+        description: When the source system last changed the record. The newest version wins.
+      - name: quantity
+        description: Number of units.
+      - name: unit_price
+        description: Price per unit charged on the sale.
+      - name: discount_pct
+        description: Discount in percent, 0 to 100.
+      - name: shipping_cost
+        description: Shipping charge.
+      - name: total_amount
+        description: unit_price x quantity x (1 - discount_pct / 100) + shipping_cost.
+      - name: unit_price_raw
+        description: unit_price as the original text, used to detect an empty price.
+
+  - name: stg_products
+    description: The list of valid products.
+    columns:
+      - name: product_id
+        description: Identifier of the product.
+      - name: product_name
+        description: Name of the product.
+      - name: category
+        description: Product category.
+      - name: brand
+        description: Product brand.
+      - name: unit_price
+        description: Price of the product in the reference list.
