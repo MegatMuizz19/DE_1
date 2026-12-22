@@ -1,6 +1,5 @@
 -- The clean sales: one row per transaction, newest version only, and only if it passed
 -- every rule. The category gets its standard spelling from the product list.
--- This replaces clean.transactions, which validate.py builds.
 
 with latest as (
 

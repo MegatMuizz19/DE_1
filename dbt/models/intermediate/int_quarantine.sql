@@ -1,5 +1,5 @@
 -- One row for every (raw row, rule it broke). A row that breaks two rules appears twice.
--- These are the same 10 rules as src/validate.py.
+-- These are the project's 10 data quality rules.
 
 with transactions as (
 

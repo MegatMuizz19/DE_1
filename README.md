@@ -1,6 +1,6 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
-CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> validation -> `quality` + `clean` (Phases 0-4).
+CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-5).
 Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
 
 ```
@@ -9,12 +9,9 @@ mock API -> extractor -> S3 bucket (landing) ---> load.py -> raw.transactions
     |  since = bookmark                            v
     +------------------------------------- raw.watermark
                                                    |
-              ref.products (load_reference.py) --> validate.py
                                                    |
-                                  +----------------+-----------------+
-                                  v                                  v
-                        quality.quarantine                  clean.transactions
-                   (bad rows + the rule they broke)   (typed, newest version of each row)
+                         dbt: staging -> intermediate -> marts
+              (ref.products, from load_reference.py, is the list of valid products)
 ```
 
 ## Quick start
@@ -31,16 +28,16 @@ uvicorn src.api.mock_transactions_api:app --port 8000             # leave runnin
 python src/ingestion/extract_from_api.py --full                   # -> data/extracted/
 python src/load.py                                                # -> Postgres raw.transactions
 python src/load_reference.py                                      # -> ref.products (valid products)
-python src/validate.py                                            # -> quality.quarantine + clean.transactions
+dotenv run -- dbt build --project-dir dbt --profiles-dir dbt     # builds and tests the dbt models
 ```
 
 Re-running any of these is safe: `load.py` skips files already in `raw.load_log`, and
-`validate.py` never stores the same failure twice and rebuilds `clean.transactions` each run.
+`dbt build` rebuilds its views and tables each run.
 
 Check it worked:
 
 ```bash
-docker exec -it de1_postgres psql -U de_user -d retail -c "select count(*) from clean.transactions"
+docker exec -it de1_postgres psql -U de_user -d retail -c "select count(*) from marts.fct_sales"
 ```
 
 If the database volume already existed before a file in `sql/` was added, apply that file manually, e.g.
@@ -113,8 +110,8 @@ After the first full load, each run pulls only rows that are new or changed.
   So the bookmark can never get ahead of the data, and a failed load loses nothing.
 - The extractor reads the watermark and asks the API for rows with `updated_at >= watermark`.
   `>=` (not `>`) means rows sharing the boundary timestamp are never missed. The price is that
-  a few rows are pulled again, which is harmless because the validator keeps one copy.
-- `validate.py` keeps the **newest version** of each `transaction_id` (by `updated_at`). If the
+  a few rows are pulled again, which is harmless because dbt keeps one copy.
+- The `int_sales_enriched` model keeps the **newest version** of each `transaction_id` (by `updated_at`). If the
   newest version breaks a rule it is quarantined and the transaction stays out of `clean`; an
   older good version never takes its place.
 
@@ -124,23 +121,21 @@ Try it with a simulated "new day" (30 new rows, 20 status changes, 1 corrupted u
 python src/data_generation/simulate_new_day.py --day 1   # use a higher --day each time
 python src/ingestion/extract_from_api.py                 # no --full: log says INCREMENTAL since ...
 python src/load.py
-python src/validate.py
+dotenv run -- dbt build --project-dir dbt --profiles-dir dbt
 docker exec -it de1_postgres psql -U de_user -d retail -c "select * from raw.watermark"
 ```
 
 The first incremental run needs at least one batch already loaded; with an empty
 `raw.watermark` the extractor does a full pull.
 
-## Data quality (Phase 2)
+## Data quality
 
-Raw data is never changed. `src/validate.py` checks every raw row against 10 rules and then:
+Raw data is never changed. The dbt models check every raw row against 10 rules:
 
-- **Rejects** rows that break a rule: they are copied to `quality.quarantine` with the rule name and a reason.
-  A row can break several rules and then appears once per rule.
-- **Fixes** two problems instead of rejecting: category spelling/casing (`" ELECTRONICS "` -> `Electronics`) and
-  repeated `transaction_id`s (only the newest version, by `updated_at`, is kept).
-- **Builds** `clean.transactions`: typed columns, every row traceable to its raw row (`batch_id`, `source_row_number`).
-- **Records** per-rule counts in `quality.check_results`.
+- **Rejected** rows appear in `intermediate.int_quarantine`, one row per broken rule, with the reason.
+- **Fixed** instead of rejected: category spelling/casing, and repeated `transaction_id`s
+  (only the newest version by `updated_at` is kept).
+- **Counts** per rule are in `intermediate.int_quality_summary` (current state, no history).
 
 | Rule | Rejects a row when... |
 |---|---|
@@ -155,23 +150,33 @@ Raw data is never changed. `src/validate.py` checks every raw row against 10 rul
 | `invalid_product_id` | `product_id` is not in `ref.products` |
 | `unknown_category` | `category` is not a known category (ignoring spaces and casing) |
 
-Look at the results:
-
 ```sql
-select rule_name, count(*) from quality.quarantine group by 1 order by 2 desc;
-select * from quality.quarantine where transaction_id = 'T000123';
-select count(*) from clean.transactions;
+select * from intermediate.int_quality_summary order by rows_failed desc;
+select * from intermediate.int_quarantine where transaction_id = 'T000123';
 ```
+
+## dbt models (Phase 5)
+
+| Layer | Models | Job |
+|---|---|---|
+| `staging` | `stg_transactions`, `stg_products` | Real data types; no rows removed |
+| `intermediate` | `int_quarantine`, `int_quality_summary`, `int_sales_enriched` | Rules, newest version, clean sales |
+| `marts` | `dim_customers`, `dim_products`, `fct_sales` | Star schema for analysis |
+
+`dotenv run` loads `.env` first, because dbt does not read it itself. `dbt/profiles.yml` takes the
+connection from those variables. This project uses dbt Core v1, because v2 did not yet support
+Postgres when it was built (December 2026).
 
 ## Tests
 
 ```bash
-pytest          # loader and validator tests need Postgres running, otherwise they are skipped
+pytest                                                          # Python code + dbt end to end
+dotenv run -- dbt build --project-dir dbt --profiles-dir dbt   # models, data tests, unit tests
 ```
 
-The validator tests create a throwaway database (`retail_test`) and drop it afterwards, so your
-real data is never touched. S3 tests use `moto`, a fake S3, so they need no server. One test generates 5,000 dirty rows and checks the validator against the
-generator's answer key (`defect_report.json`).
+Database tests are skipped if Postgres is not running. `tests/test_dbt_pipeline.py` creates a
+throwaway database (`retail_test`), loads 5,000 dirty rows, runs dbt and compares the result with
+the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S3.
 
 ## Layout
 
@@ -183,7 +188,7 @@ generator's answer key (`defect_report.json`).
 | `src/storage.py` | S3 helper (upload without overwrite, list, download) and connection check |
 | `src/load.py` | Idempotent loader into PostgreSQL `raw`; advances `raw.watermark` |
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
-| `src/validate.py` | Data quality rules, quarantine, and the clean table |
-| `sql/` | DDL: `001` raw (+ watermark), `002` quality, `003` ref, `004` clean (run automatically on first container start) |
-| `tests/` | API, extractor, loader, validator, simulator and storage tests |
-| `Others/` | Early practice files, not part of the pipeline |
+| `dbt/` | dbt project: models, data tests and unit tests |
+| `sql/` | DDL: `001` raw (+ watermark), `003` ref (run automatically on first container start) |
+| `tests/` | API, extractor, loader, dbt pipeline, simulator and storage tests |
+| `Others/` | Early practice files and the retired Python validator |
