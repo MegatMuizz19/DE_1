@@ -1,0 +1,89 @@
+# Unit tests: made-up input rows, and what each model must produce from them.
+# No real data is used, so they check the logic itself.
+version: 2
+
+unit_tests:
+  - name: each_rule_catches_its_row
+    description: Every rule flags its own bad row, and nothing flags the good ones.
+    model: int_quarantine
+    given:
+      - input: ref('stg_products')
+        rows:
+          - {product_id: "P0001", category: "Electronics"}
+      - input: ref('stg_transactions')
+        rows:
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 1, transaction_id: "GOOD"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 2, transaction_id: "NO_CUSTOMER"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: -2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 3, transaction_id: "NEG_QTY"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: null, unit_price_raw: "", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 4, transaction_id: "NO_PRICE"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 101, shipping_cost: 5, total_amount: 23, source_row_number: 5, transaction_id: "BIG_DISCOUNT"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "XX", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 6, transaction_id: "BAD_REGION"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann.example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 7, transaction_id: "BAD_EMAIL"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 1, source_row_number: 8, transaction_id: "BAD_TOTAL"}
+          - {batch_id: 1, transaction_date: null, customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 9, transaction_id: "BAD_DATE"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P9999", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 10, transaction_id: "BAD_PRODUCT"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Furniture", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 11, transaction_id: "BAD_CATEGORY"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "  ELECTRONICS ", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 12, transaction_id: "MESSY_CASE"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "", customer_email: "ann@example.com", region: "XX", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 13, transaction_id: "TWO_PROBLEMS"}
+    expect:
+      rows:
+          - {transaction_id: "NO_CUSTOMER", rule_name: "missing_customer_id"}
+          - {transaction_id: "NEG_QTY", rule_name: "negative_quantity"}
+          - {transaction_id: "NO_PRICE", rule_name: "null_price"}
+          - {transaction_id: "BIG_DISCOUNT", rule_name: "invalid_discount"}
+          - {transaction_id: "BAD_REGION", rule_name: "unknown_region"}
+          - {transaction_id: "BAD_EMAIL", rule_name: "invalid_email"}
+          - {transaction_id: "BAD_TOTAL", rule_name: "total_amount_mismatch"}
+          - {transaction_id: "BAD_DATE", rule_name: "malformed_date"}
+          - {transaction_id: "BAD_PRODUCT", rule_name: "invalid_product_id"}
+          - {transaction_id: "BAD_CATEGORY", rule_name: "unknown_category"}
+          - {transaction_id: "TWO_PROBLEMS", rule_name: "missing_customer_id"}
+          - {transaction_id: "TWO_PROBLEMS", rule_name: "unknown_region"}
+
+  - name: staging_rejects_impossible_dates
+    description: Only real dates in the right shape survive staging.
+    model: stg_transactions
+    given:
+      - input: source('raw', 'transactions')
+        rows:
+          - {batch_id: 1, source_row_number: 1, transaction_id: "OK", transaction_date: "2025-03-01 10:30:00"}
+          - {batch_id: 1, source_row_number: 2, transaction_id: "LEAP", transaction_date: "2024-02-29 10:00:00"}
+          - {batch_id: 1, source_row_number: 3, transaction_id: "FEB30", transaction_date: "2025-02-30 10:00:00"}
+          - {batch_id: 1, source_row_number: 4, transaction_id: "NOT_LEAP", transaction_date: "2025-02-29 10:00:00"}
+          - {batch_id: 1, source_row_number: 5, transaction_id: "APR31", transaction_date: "2025-04-31 10:00:00"}
+          - {batch_id: 1, source_row_number: 6, transaction_id: "WRONG_SHAPE", transaction_date: "05-22-2025 22:59"}
+          - {batch_id: 1, source_row_number: 7, transaction_id: "EMPTY", transaction_date: ""}
+    expect:
+      rows:
+          - {transaction_id: "OK", transaction_date: "2025-03-01 10:30:00"}
+          - {transaction_id: "LEAP", transaction_date: "2024-02-29 10:00:00"}
+          - {transaction_id: "FEB30", transaction_date: null}
+          - {transaction_id: "NOT_LEAP", transaction_date: null}
+          - {transaction_id: "APR31", transaction_date: null}
+          - {transaction_id: "WRONG_SHAPE", transaction_date: null}
+          - {transaction_id: "EMPTY", transaction_date: null}
+
+  - name: clean_sales_keep_the_newest_good_version
+    description: Fixes category casing, drops duplicates, and never falls back to an older version.
+    model: int_sales_enriched
+    given:
+      - input: ref('stg_products')
+        rows:
+          - {product_id: "P0001", category: "Electronics"}
+      - input: ref('int_quarantine')
+        rows:
+          - {batch_id: 2, source_row_number: 7}
+      - input: ref('stg_transactions')
+        rows:
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "  ELECTRONICS ", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 1, transaction_id: "CASE", updated_at: "2025-04-01 09:00:00", order_status: "completed"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 2, transaction_id: "DUPLICATE", updated_at: "2025-04-01 09:00:00", order_status: "completed"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 3, transaction_id: "DUPLICATE", updated_at: "2025-04-01 09:00:00", order_status: "completed"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 4, transaction_id: "NEWEST", updated_at: "2025-04-02 09:00:00", order_status: "completed"}
+          - {batch_id: 2, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 5, transaction_id: "NEWEST", updated_at: "2025-04-01 09:00:00", order_status: "pending"}
+          - {batch_id: 1, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: 2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 6, transaction_id: "BAD_UPDATE", updated_at: "2025-04-01 09:00:00", order_status: "completed"}
+          - {batch_id: 2, transaction_date: "2025-03-01 10:30:00", customer_id: "C00001", customer_email: "ann@example.com", region: "North", product_id: "P0001", category: "Electronics", unit_price: 10, unit_price_raw: "10.00", quantity: -2, discount_pct: 10, shipping_cost: 5, total_amount: 23, source_row_number: 7, transaction_id: "BAD_UPDATE", updated_at: "2025-04-02 09:00:00"}
+    expect:
+      rows:
+          - {transaction_id: "CASE", category: "Electronics", order_status: "completed"}
+          - {transaction_id: "DUPLICATE", category: "Electronics", order_status: "completed"}
+          - {transaction_id: "NEWEST", category: "Electronics", order_status: "completed"}
