@@ -1,0 +1,10 @@
+# The dbt project: tells dbt its name and where the models (SQL files) live.
+name: de1
+version: "1.0.0"
+config-version: 2
+
+profile: de1            # which connection in profiles.yml to use
+model-paths: ["models"]
+
+flags:
+  send_anonymous_usage_stats: false

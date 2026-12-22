@@ -1,0 +1,14 @@
+# How dbt connects to Postgres. No secrets here: values come from environment variables,
+# which `dotenv run` fills from your .env file.
+de1:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5432') | int }}"
+      user: "{{ env_var('POSTGRES_USER', 'de_user') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      dbname: "{{ env_var('POSTGRES_DB', 'retail') }}"
+      schema: dbt          # dbt builds its own tables here, never in raw
+      threads: 4

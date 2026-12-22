@@ -9,3 +9,9 @@ desktop.ini
 data/
 
 *.egg-info/
+
+# dbt output
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
