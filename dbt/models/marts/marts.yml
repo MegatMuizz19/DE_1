@@ -6,18 +6,40 @@ models:
     columns:
       - name: customer_id
         data_tests: [unique, not_null]
+      - name: customer_name
+        data_tests: [not_null]
+      - name: customer_email
+        data_tests: [not_null]
+      - name: customer_segment
+        data_tests: [not_null]
+      - name: region
+        data_tests: [not_null]
 
   - name: dim_products
     description: One row per product.
     columns:
       - name: product_id
         data_tests: [unique, not_null]
+      - name: product_name
+        data_tests: [not_null]
+      - name: category
+        data_tests: [not_null]
+      - name: brand
+        data_tests: [not_null]
+      - name: list_price
+        data_tests: [not_null]
 
   - name: dim_date
     description: One row per calendar day.
     columns:
       - name: date_day
         data_tests: [unique, not_null]
+      - name: year
+        data_tests: [not_null]
+      - name: month
+        data_tests: [not_null]
+      - name: day_name
+        data_tests: [not_null]
 
   - name: dim_location
     description: One row per sales region.
@@ -58,3 +80,27 @@ models:
               arguments:
                 to: ref('dim_products')
                 field: product_id
+      - name: order_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [completed, returned, cancelled, pending]
+      - name: sales_channel
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [online, in_store, mobile_app]
+      - name: payment_method
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [credit_card, debit_card, cash, e_wallet]
+      - name: quantity
+        data_tests: [not_null]
+      - name: unit_price
+        data_tests: [not_null]
+      - name: total_amount
+        data_tests: [not_null]
