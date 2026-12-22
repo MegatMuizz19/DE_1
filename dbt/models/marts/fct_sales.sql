@@ -1,9 +1,10 @@
 -- One row per sale: what happened and the numbers. Names and descriptions live in the
--- dim_ tables; join on customer_id or product_id to get them.
+-- dim_ tables; join on customer_id, product_id or date_day to get them.
 
 select
     transaction_id,
     transaction_date,
+    transaction_date::date as date_day,    -- join to dim_date
     customer_id,
     product_id,
     store_id,
