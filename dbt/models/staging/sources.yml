@@ -1,0 +1,8 @@
+# Tables that already exist (loaded by Python). dbt reads them but never changes them.
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: transactions
