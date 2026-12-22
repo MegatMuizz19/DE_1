@@ -1,9 +1,10 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
-CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> validation -> `quality` + `clean` (Phases 0-3).
+CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> validation -> `quality` + `clean` (Phases 0-4).
+Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
 
 ```
-mock API -> extractor -> data/extracted/*.csv -> load.py -> raw.transactions
+mock API -> extractor -> S3 bucket (landing) ---> load.py -> raw.transactions
     ^                                              |  (same transaction)
     |  since = bookmark                            v
     +------------------------------------- raw.watermark
@@ -45,6 +46,62 @@ docker exec -it de1_postgres psql -U de_user -d retail -c "select count(*) from 
 If the database volume already existed before a file in `sql/` was added, apply that file manually, e.g.
 `Get-Content sql/001_raw_schema.sql | docker compose exec -T postgres psql -U de_user -d retail`
 (PowerShell) or `python src/load.py --init-schema` for the raw schema.
+
+## Cloud landing zone (Phase 4)
+
+The extractor saves each batch in `data/extracted/`, then uploads the `.csv` and `.json` to
+`raw/transactions/` in an S3 bucket. The loader reads new `.csv` files from that bucket.
+
+The bucket is served by [RustFS](https://github.com/rustfs/rustfs), a local S3-compatible server
+in Docker, so there is no AWS account and no cloud cost. The code uses `boto3`: for real AWS S3,
+leave `S3_ENDPOINT_URL` empty and set a real region, bucket and keys. No code change is needed.
+
+### One-time setup
+
+1. `docker compose up -d s3`, then open the console at http://localhost:9001 and log in with
+   `S3_ADMIN_USER` / `S3_ADMIN_PASSWORD`.
+2. Create the bucket `de1-landing`.
+3. Create the policy `de1-landing-rw` (below), then a user `pipeline` with that policy.
+4. Log in as `pipeline` and create an access key.
+5. Put these in `.env` (never commit real keys):
+
+```
+S3_ENDPOINT_URL=http://localhost:9000
+S3_BUCKET=de1-landing
+S3_ACCESS_KEY=<pipeline access key>
+S3_SECRET_KEY=<pipeline secret key>
+S3_REGION=us-east-1
+```
+
+6. Check the connection: `python src/storage.py --check`
+
+The policy lets the pipeline list, read and write this one bucket, and gives no delete permission:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation", "s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::de1-landing"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": ["arn:aws:s3:::de1-landing/*"]
+    }
+  ]
+}
+```
+
+### How it behaves
+
+- **Landed files are never overwritten.** The upload code refuses an existing name.
+- **A failed upload exits with code 1.** The watermark does not move, so nothing is lost.
+- **Files already in `raw.load_log` are skipped** without being downloaded.
+- With `S3_BUCKET` empty, the pipeline uses local files only. `--local-only` (extractor) and
+  `--source local` (loader) do the same for one run.
 
 ## Incremental loading (Phase 3)
 
@@ -113,7 +170,7 @@ pytest          # loader and validator tests need Postgres running, otherwise th
 ```
 
 The validator tests create a throwaway database (`retail_test`) and drop it afterwards, so your
-real data is never touched. One test generates 5,000 dirty rows and checks the validator against the
+real data is never touched. S3 tests use `moto`, a fake S3, so they need no server. One test generates 5,000 dirty rows and checks the validator against the
 generator's answer key (`defect_report.json`).
 
 ## Layout
@@ -122,10 +179,11 @@ generator's answer key (`defect_report.json`).
 |---|---|
 | `src/data_generation/` | Synthetic transactions + injected defects (`defect_report.json` = answer key); `simulate_new_day.py` adds new and changed rows |
 | `src/api/` | Mock FastAPI source system (`since` filters on `updated_at`) |
-| `src/ingestion/` | API extractor (pagination, retries, reads the watermark from the database) |
+| `src/ingestion/` | API extractor (pagination, retries, reads the watermark from the database, uploads to S3) |
+| `src/storage.py` | S3 helper (upload without overwrite, list, download) and connection check |
 | `src/load.py` | Idempotent loader into PostgreSQL `raw`; advances `raw.watermark` |
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
 | `src/validate.py` | Data quality rules, quarantine, and the clean table |
 | `sql/` | DDL: `001` raw (+ watermark), `002` quality, `003` ref, `004` clean (run automatically on first container start) |
-| `tests/` | API, extractor, loader, validator and simulator tests |
+| `tests/` | API, extractor, loader, validator, simulator and storage tests |
 | `Others/` | Early practice files, not part of the pipeline |
