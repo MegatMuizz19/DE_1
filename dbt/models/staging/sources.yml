@@ -6,3 +6,14 @@ sources:
     schema: raw
     tables:
       - name: transactions
+
+  - name: ref
+    schema: ref
+    tables:
+      - name: products
+
+  # Written by validate.py. Only used to compare dbt's results with it.
+  - name: quality
+    schema: quality
+    tables:
+      - name: quarantine

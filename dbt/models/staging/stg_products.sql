@@ -1,0 +1,8 @@
+-- The list of valid products.
+select
+    product_id,
+    product_name,
+    category,
+    brand,
+    unit_price
+from {{ source('ref', 'products') }}

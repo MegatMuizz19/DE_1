@@ -17,3 +17,6 @@ models:
     staging:
       +schema: staging
       +materialized: view     # a saved query: no copy of the data, always up to date
+    intermediate:
+      +schema: intermediate
+      +materialized: table
