@@ -1,7 +1,8 @@
 """The retail sales pipeline: extract -> load -> reference data -> dbt build."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
+import pendulum
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
 
@@ -11,14 +12,15 @@ PYTHON = f"{VENV}/python"
 
 with DAG(
     dag_id="de1_pipeline",
-    start_date=datetime(2026, 1, 1),
-    schedule=None,  # manual for now; a timetable comes in the next step
-    catchup=False,
+    # The time zone on start_date is the one the schedule below is read in.
+    start_date=pendulum.datetime(2026, 1, 1, tz="Asia/Kuala_Lumpur"),
+    schedule="0 9 * * *",  # every day at 09:00 (minute hour day month weekday)
+    catchup=False,  # do not run once for every day since start_date
     max_active_runs=1,  # never two runs at once: both would read the same watermark
     default_args={
         "cwd": PROJECT,  # every task starts in the project folder
-        "retries": 2,  # try a failed task twice more...
-        "retry_delay": timedelta(seconds=30),  # ...waiting 30 seconds in between
+        "retries": 3,  # try a failed task three more times...
+        "retry_delay": timedelta(minutes=1),  # ...waiting a minute in between
     },
     tags=["de1"],
 ):
