@@ -1,6 +1,6 @@
-"""Checks that Airflow can run our project code and reach storage and the database."""
+"""Checks that Airflow can run our project code and reach the API, storage and database."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.sdk import DAG
@@ -24,4 +24,12 @@ with DAG(
         bash_command=f"cd {PROJECT} && {VENV}/dbt debug --project-dir dbt --profiles-dir dbt",
     )
 
-    check_storage >> check_database
+    check_api = BashOperator(
+        task_id="check_api",
+        # "api" is the service name in docker-compose. --fail turns an HTTP error into a red task.
+        bash_command="curl --fail --silent --show-error http://api:8000/transactions?limit=1",
+        retries=3,  # try again if the API is still starting
+        retry_delay=timedelta(seconds=10),
+    )
+
+    check_api >> check_storage >> check_database

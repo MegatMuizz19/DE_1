@@ -65,6 +65,22 @@ services:
       - |
         psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'airflow'" | grep -q 1 || createdb airflow
 
+  # The mock transactions API (our "source system"). It reuses the image we build for
+  # Airflow, because that already has FastAPI and uvicorn installed.
+  api:
+    image: de1-airflow:local
+    pull_policy: never  # built locally by the airflow service; never downloaded
+    container_name: de1_api
+    restart: unless-stopped
+    working_dir: /opt/de1
+    entrypoint: ["/home/airflow/de1-venv/bin/uvicorn"]
+    command: ["src.api.mock_transactions_api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - ./src:/opt/de1/src:ro
+      - ./data:/opt/de1/data:ro
+
   # Apache Airflow, all parts in one container ("standalone": for local learning, not production).
   airflow:
     build:
@@ -77,6 +93,8 @@ services:
       airflow-db-init:
         condition: service_completed_successfully
       s3:
+        condition: service_started
+      api:
         condition: service_started
     command: standalone
     environment:
