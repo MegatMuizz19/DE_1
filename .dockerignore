@@ -1,0 +1,3 @@
+# Only pyproject.toml is sent to Docker when building the image (never .env or data).
+*
+!pyproject.toml
