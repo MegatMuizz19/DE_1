@@ -48,6 +48,44 @@ services:
     volumes:
       - s3data:/data
 
+  # One-off helper: creates the database where Airflow keeps its own records.
+  airflow-db-init:
+    image: postgres:16
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-de_user}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-de_password}
+      PGDATABASE: ${POSTGRES_DB:-retail}
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'airflow'" | grep -q 1 || createdb airflow
+
+  # Apache Airflow, all parts in one container ("standalone": for local learning, not production).
+  airflow:
+    image: apache/airflow:3.4.1
+    container_name: de1_airflow
+    restart: unless-stopped
+    depends_on:
+      airflow-db-init:
+        condition: service_completed_successfully
+    command: standalone
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-de_user}:${POSTGRES_PASSWORD:-de_password}@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    ports:
+      # 127.0.0.1 = only this computer can open the page.
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - airflow_home:/opt/airflow
+
 volumes:
   pgdata:
   s3data:
+  airflow_home:
