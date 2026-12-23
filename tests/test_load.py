@@ -7,6 +7,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import load  # noqa: E402
@@ -15,26 +16,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "ingestion"
 import extract_from_api as extractor  # noqa: E402
 
 TEST_PREFIX = "transactions_pytest_"
+TEST_DB = "retail_test_load"
 
 
 @pytest.fixture()
-def conn():
+def conn(monkeypatch):
+    """A connection to an empty, throwaway database, dropped after each test.
+
+    These tests delete and change the watermark, so they must never touch the real database.
+    """
     try:
-        c = psycopg.connect(load.get_connection_string(), connect_timeout=3)
+        admin = psycopg.connect(
+            make_conninfo(load.get_connection_string(), dbname="postgres"),
+            autocommit=True,
+            connect_timeout=3,
+        )
     except psycopg.OperationalError:
         pytest.skip("PostgreSQL not reachable")
+    admin.execute(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)")
+    admin.execute(f"CREATE DATABASE {TEST_DB}")
+    monkeypatch.setenv("POSTGRES_DB", TEST_DB)  # everything load.py does now goes here
+    c = psycopg.connect(load.get_connection_string(), connect_timeout=3)
     load.init_schema(c)
     c.commit()
     yield c
-    # clean up only what these tests created
-    c.execute(
-        "DELETE FROM raw.transactions WHERE batch_id IN "
-        "(SELECT batch_id FROM raw.load_log WHERE file_name LIKE %s)",
-        (TEST_PREFIX + "%",),
-    )
-    c.execute("DELETE FROM raw.load_log WHERE file_name LIKE %s", (TEST_PREFIX + "%",))
-    c.commit()
     c.close()
+    admin.execute(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)")
+    admin.close()
 
 
 def write_csv(path: Path, rows: list[dict], columns=None) -> Path:
