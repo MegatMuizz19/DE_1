@@ -1,6 +1,6 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
-CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6).
+CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6), run by Apache Airflow (Phase 7).
 Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
 
 ```
@@ -16,12 +16,14 @@ mock API -> extractor -> S3 bucket (landing) ---> load.py -> raw.transactions
 
 ## Quick start
 
+These steps run each script by hand. To have Airflow run them, see [Orchestration](#orchestration-phase-7).
+
 ```bash
 python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
 cp .env.example .env            # Windows: copy .env.example .env
-docker compose up -d            # Postgres 16; creates the schemas on first start
+docker compose up -d postgres s3   # Postgres 16 (creates the schemas on first start) + S3 stand-in
 
 python src/data_generation/generate_synthetic_transactions.py     # -> data/raw/
 uvicorn src.api.mock_transactions_api:app --port 8000             # leave running; use a 2nd terminal
@@ -43,6 +45,38 @@ docker exec -it de1_postgres psql -U de_user -d retail -c "select count(*) from 
 If the database volume already existed before a file in `sql/` was added, apply that file manually, e.g.
 `Get-Content sql/001_raw_schema.sql | docker compose exec -T postgres psql -U de_user -d retail`
 (PowerShell) or `python src/load.py --init-schema` for the raw schema.
+
+## Orchestration (Phase 7)
+
+Apache Airflow 3.4.1 runs in Docker and starts the pipeline every day at 09:00 (Asia/Kuala_Lumpur):
+
+```
+extract -> load -> load_reference -> dbt_build
+```
+
+A task starts only when the one before it succeeds. A failed task is retried 3 times, 1 minute
+apart, except `dbt_build`: a failed data test will not fix itself.
+
+Before the first run, create `.env`, generate the data (see Quick start) and do the one-time bucket
+setup (see Cloud landing zone). Then:
+
+```bash
+docker compose up -d --build
+docker compose exec airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated
+```
+
+Open http://localhost:8080 (or your `AIRFLOW_PORT`), log in as `admin` and trigger `de1_pipeline`.
+`de1_check` tests the connections to the API, storage and database.
+
+- The mock API runs as the `api` service, so no separate `uvicorn` terminal is needed.
+- Project libraries live in their own virtual environment inside the Airflow image.
+- Airflow uses the limited `pipeline` storage key, not the admin login.
+- This is a local learning setup (`standalone`), not a production deployment.
+
+To see a retry, run `docker compose stop api`, trigger the pipeline, then `docker compose start api`
+within about two minutes.
+
+![extract waiting to retry](docs/airflow_retry.png)
 
 ## Cloud landing zone (Phase 4)
 
@@ -195,7 +229,7 @@ Every table and column is described. To browse the descriptions and the lineage 
 
 ```bash
 dotenv run -- dbt docs generate --project-dir dbt --profiles-dir dbt
-dotenv run -- dbt docs serve --project-dir dbt --profiles-dir dbt     # http://localhost:8080
+dotenv run -- dbt docs serve --project-dir dbt --profiles-dir dbt --port 8082   # http://localhost:8082
 ```
 
 ![dbt lineage graph](docs/lineage_graph.png)
@@ -225,6 +259,7 @@ the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S
 | `src/storage.py` | S3 helper (upload without overwrite, list, download) and connection check |
 | `src/load.py` | Idempotent loader into PostgreSQL `raw`; advances `raw.watermark` |
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
+| `airflow/` | Airflow image (`Dockerfile`) and workflows (`dags/`) |
 | `dbt/` | dbt project: models, data tests, unit tests and documentation |
 | `docs/` | Images used in this README |
 | `sql/` | DDL: `001` raw (+ watermark), `003` ref (run automatically on first container start) |
