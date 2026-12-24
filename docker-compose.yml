@@ -170,6 +170,45 @@ services:
       - ./config.toml:/opt/de1/config.toml:ro
       - ./data:/opt/de1/data  # batch files; the pipeline writes here
 
+  # Dashboard (optional). These two start only with:  docker compose --profile dashboard up -d
+  # One-off helper: creates Metabase's own database and the read-only login.
+  metabase-db-init:
+    image: postgres:16
+    profiles: ["dashboard"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-de_user}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-de_password}
+      PGDATABASE: ${POSTGRES_DB:-retail}
+      BI_PASSWORD: ${BI_PASSWORD:-bi_reader_local}
+    entrypoint: ["bash", "-c"]
+    command: ['psql -v ON_ERROR_STOP=1 -v bi_password="$$BI_PASSWORD" -f /setup.sql']
+    volumes:
+      - ./metabase/setup.sql:/setup.sql:ro
+
+  metabase:
+    image: metabase/metabase:v0.65.8
+    profiles: ["dashboard"]
+    container_name: de1_metabase
+    restart: unless-stopped
+    depends_on:
+      metabase-db-init:
+        condition: service_completed_successfully
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: ${POSTGRES_USER:-de_user}
+      MB_DB_PASS: ${POSTGRES_PASSWORD:-de_password}
+      JAVA_TOOL_OPTIONS: -Xmx1g  # cap its memory so it fits on a laptop
+    ports:
+      - "127.0.0.1:${METABASE_PORT:-3000}:3000"
+
 volumes:
   pgdata:
   s3data:
