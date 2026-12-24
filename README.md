@@ -1,7 +1,7 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
 CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6), run by Apache Airflow (Phase 7),
-all started with Docker Compose (Phase 8).
+all started with Docker Compose (Phase 8), with an optional Metabase dashboard (Phase 10).
 Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
 
 ```
@@ -51,6 +51,29 @@ If you change `S3_API_PORT`, change `S3_ENDPOINT_URL` to match.
 | `docker compose down -v` | Stop and delete all databases and storage |
 
 The default passwords in `docker-compose.yml` and `.env.example` are for this local setup only.
+
+## Dashboard (Phase 10)
+
+An optional [Metabase](https://www.metabase.com) dashboard shows completed sales from the marts.
+All data is synthetic.
+
+![Metabase dashboard](docs/metabase_dashboard.png)
+
+The monthly chart drops in January 2026 because that month is only partly filled.
+
+Run the pipeline first (see [Quick start](#quick-start)), then:
+
+```bash
+docker compose --profile dashboard up -d      # add Metabase (it takes a few minutes the first time)
+docker compose --profile dashboard down       # stop everything, keeping the data
+```
+
+Open http://localhost:3000, create a local admin account and add a PostgreSQL database: host
+`postgres`, port `5432`, database `retail`, user `bi_reader`, password `bi_reader_local`
+(or your `BI_PASSWORD`). That login can read the `marts` schema only.
+
+The charts are saved in your own Metabase database, not in this repository, so a fresh clone
+starts with an empty Metabase.
 
 ## Containerization (Phase 8)
 
@@ -295,6 +318,7 @@ the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S
 | `airflow/` | Airflow image (`Dockerfile`) and workflows (`dags/`) |
 | `dbt/` | dbt project: models, data tests, unit tests and documentation |
 | `docs/` | Images used in this README |
+| `metabase/` | Database and read-only login setup for the dashboard |
 | `sql/` | DDL: `001` raw (+ watermark), `003` ref (run automatically on first container start) |
 | `tests/` | API, extractor, loader, dbt pipeline, simulator and storage tests |
 | `Others/` | Early practice files and the retired Python validator |
