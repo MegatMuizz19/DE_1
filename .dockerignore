@@ -1,3 +1,4 @@
-# Only pyproject.toml is sent to Docker when building the image (never .env or data).
+# Only these two files are sent to Docker when building the image (never .env or data).
 *
 !pyproject.toml
+!airflow/constraints.txt
