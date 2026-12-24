@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-de_password}
       POSTGRES_DB: ${POSTGRES_DB:-retail}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # 127.0.0.1 = only this computer can connect, not others on the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Scripts in this folder run once, on first start of an empty volume.
@@ -43,8 +44,8 @@ services:
       RUSTFS_ACCESS_KEY: ${S3_ADMIN_USER:-rustfsadmin}
       RUSTFS_SECRET_KEY: ${S3_ADMIN_PASSWORD:-rustfsadmin}
     ports:
-      - "${S3_API_PORT:-9000}:9000"
-      - "${S3_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${S3_API_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
     volumes:
       - s3data:/data
 
