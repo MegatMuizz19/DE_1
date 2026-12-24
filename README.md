@@ -1,6 +1,7 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
-CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6), run by Apache Airflow (Phase 7).
+CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6), run by Apache Airflow (Phase 7),
+all started with Docker Compose (Phase 8).
 Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
 
 ```
@@ -16,35 +17,58 @@ mock API -> extractor -> S3 bucket (landing) ---> load.py -> raw.transactions
 
 ## Quick start
 
-These steps run each script by hand. To have Airflow run them, see [Orchestration](#orchestration-phase-7).
+You need only Git and Docker Desktop (or Docker Engine with Compose).
 
 ```bash
-python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-
-cp .env.example .env            # Windows: copy .env.example .env
-docker compose up -d postgres s3   # Postgres 16 (creates the schemas on first start) + S3 stand-in
-
-python src/data_generation/generate_synthetic_transactions.py     # -> data/raw/
-uvicorn src.api.mock_transactions_api:app --port 8000             # leave running; use a 2nd terminal
-python src/ingestion/extract_from_api.py --full                   # -> data/extracted/
-python src/load.py                                                # -> Postgres raw.transactions
-python src/load_reference.py                                      # -> ref.products (valid products)
-dotenv run -- dbt build --project-dir dbt --profiles-dir dbt     # builds and tests the dbt models
+git clone https://github.com/MegatMuizz19/DE_1.git
+cd DE_1
+docker compose up -d
 ```
 
-Re-running any of these is safe: `load.py` skips files already in `raw.load_log`, and
-`dbt build` rebuilds its views and tables each run.
+The first run builds the image, generates the synthetic data and creates the storage bucket and
+its limited user. It waits about a minute for the new storage keys to start working.
 
-Check it worked:
+Then run the pipeline:
+
+1. Show the Airflow password:
+   `docker compose exec airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated`
+2. Open http://localhost:8080, log in as `admin`, switch on `de1_pipeline` and trigger it.
+3. When all four tasks are green, check the result (4425 rows on a fresh setup):
 
 ```bash
-docker exec -it de1_postgres psql -U de_user -d retail -c "select count(*) from marts.fct_sales"
+docker compose exec postgres psql -U de_user -d retail -c "select count(*) from marts.fct_sales"
 ```
 
-If the database volume already existed before a file in `sql/` was added, apply that file manually, e.g.
-`Get-Content sql/001_raw_schema.sql | docker compose exec -T postgres psql -U de_user -d retail`
-(PowerShell) or `python src/load.py --init-schema` for the raw schema.
+**Port already in use?** Copy `.env.example` to `.env` (`cp`, or `copy` on Windows), change
+`POSTGRES_PORT`, `AIRFLOW_PORT` or another `*_PORT` value, and run `docker compose up -d` again.
+If you change `S3_API_PORT`, change `S3_ENDPOINT_URL` to match.
+
+| Command | Effect |
+|---|---|
+| `docker compose up -d` | Start; existing data is kept |
+| `docker compose up -d --build` | Start after changing `airflow/Dockerfile` or library versions |
+| `docker compose down` | Stop; data is kept |
+| `docker compose down -v` | Stop and delete all databases and storage |
+
+The default passwords in `docker-compose.yml` and `.env.example` are for this local setup only.
+
+## Containerization (Phase 8)
+
+One `docker-compose.yml` runs the whole local stack.
+
+| Service | Job |
+|---|---|
+| `postgres` | The warehouse (and Airflow's own database) |
+| `s3` | Local S3-compatible storage (RustFS), pinned to `1.1.0` |
+| `api` | Mock transactions API, the source system |
+| `airflow` | Runs the pipeline, including dbt |
+| `setup` | Runs once: generates the data if there is none |
+| `s3-setup` | Runs once: creates the bucket, policy and `pipeline` user if the keys do not work |
+| `s3-init`, `airflow-db-init` | Run once: volume ownership, Airflow database |
+
+Python library versions in the image are fixed by `airflow/constraints.txt`. To upgrade, edit the
+pins, rebuild, test, and write the file again from `pip freeze`. The pins are for the image's
+Python; an older Python on your computer may not be able to install them.
 
 ## Orchestration (Phase 7)
 
@@ -57,15 +81,7 @@ extract -> load -> load_reference -> dbt_build
 A task starts only when the one before it succeeds. A failed task is retried 3 times, 1 minute
 apart, except `dbt_build`: a failed data test will not fix itself.
 
-Before the first run, create `.env`, generate the data (see Quick start) and do the one-time bucket
-setup (see Cloud landing zone). Then:
-
-```bash
-docker compose up -d --build
-docker compose exec airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated
-```
-
-Open http://localhost:8080 (or your `AIRFLOW_PORT`), log in as `admin` and trigger `de1_pipeline`.
+Start the stack and log in as in the [Quick start](#quick-start).
 `de1_check` tests the connections to the API, storage and database.
 
 - The mock API runs as the `api` service, so no separate `uvicorn` terminal is needed.
@@ -87,24 +103,15 @@ The bucket is served by [RustFS](https://github.com/rustfs/rustfs), a local S3-c
 in Docker, so there is no AWS account and no cloud cost. The code uses `boto3`: for real AWS S3,
 leave `S3_ENDPOINT_URL` empty and set a real region, bucket and keys. No code change is needed.
 
-### One-time setup
+### Setup
 
-1. `docker compose up -d s3`, then open the console at http://localhost:9001 and log in with
-   `S3_ADMIN_USER` / `S3_ADMIN_PASSWORD`.
-2. Create the bucket `de1-landing`.
-3. Create the policy `de1-landing-rw` (below), then a user `pipeline` with that policy.
-4. Log in as `pipeline` and create an access key.
-5. Put these in `.env` (never commit real keys):
+`docker compose up` does this through the `s3-setup` service: it creates the bucket `de1-landing`,
+the policy `de1-landing-rw` and the user `pipeline` with the keys in `S3_ACCESS_KEY` /
+`S3_SECRET_KEY`. If those keys already work, it changes nothing. It uses the RustFS admin API;
+on real AWS you would use IAM instead.
 
-```
-S3_ENDPOINT_URL=http://localhost:9000
-S3_BUCKET=de1-landing
-S3_ACCESS_KEY=<pipeline access key>
-S3_SECRET_KEY=<pipeline secret key>
-S3_REGION=us-east-1
-```
-
-6. Check the connection: `python src/storage.py --check`
+The console is at http://localhost:9001 (`S3_ADMIN_USER` / `S3_ADMIN_PASSWORD`). To check the
+connection from your computer: `python src/storage.py --check`
 
 The policy lets the pipeline list, read and write this one bucket, and gives no delete permission:
 
@@ -133,6 +140,31 @@ The policy lets the pipeline list, read and write this one bucket, and gives no 
 - **Files already in `raw.load_log` are skipped** without being downloaded.
 - With `S3_BUCKET` empty, the pipeline uses local files only. `--local-only` (extractor) and
   `--source local` (loader) do the same for one run.
+
+## Running the scripts by hand
+
+For development, you can run each step on your computer instead of in Airflow (Python 3.11+).
+
+```bash
+python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+cp .env.example .env                                 # Windows: copy .env.example .env
+docker compose up -d                                 # sets up the data, bucket and databases
+docker compose stop airflow api                      # you take over their jobs
+
+uvicorn src.api.mock_transactions_api:app --port 8000             # leave running; use a 2nd terminal
+python src/ingestion/extract_from_api.py --full                   # -> data/extracted/
+python src/load.py                                                # -> Postgres raw.transactions
+python src/load_reference.py                                      # -> ref.products (valid products)
+dotenv run -- dbt build --project-dir dbt --profiles-dir dbt     # builds and tests the dbt models
+```
+
+Re-running any of these is safe: `load.py` skips files already in `raw.load_log`, and
+`dbt build` rebuilds its views and tables each run.
+
+If the database volume already existed before a file in `sql/` was added, apply that file manually, e.g.
+`Get-Content sql/001_raw_schema.sql | docker compose exec -T postgres psql -U de_user -d retail`
+(PowerShell) or `python src/load.py --init-schema` for the raw schema.
 
 ## Incremental loading (Phase 3)
 
@@ -257,6 +289,7 @@ the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S
 | `src/api/` | Mock FastAPI source system (`since` filters on `updated_at`) |
 | `src/ingestion/` | API extractor (pagination, retries, reads the watermark from the database, uploads to S3) |
 | `src/storage.py` | S3 helper (upload without overwrite, list, download) and connection check |
+| `src/setup_data.py`, `src/setup_storage.py` | First-run setup used by Docker Compose |
 | `src/load.py` | Idempotent loader into PostgreSQL `raw`; advances `raw.watermark` |
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
 | `airflow/` | Airflow image (`Dockerfile`) and workflows (`dags/`) |
