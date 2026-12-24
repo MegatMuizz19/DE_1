@@ -65,6 +65,20 @@ services:
       - |
         psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'airflow'" | grep -q 1 || createdb airflow
 
+  # One-off helper: creates the synthetic data on the first run, so a fresh clone
+  # needs no manual step. It runs as root only to make ./data writable on Linux.
+  setup:
+    image: de1-airflow:local
+    pull_policy: never
+    restart: "no"
+    user: "0:0"
+    working_dir: /opt/de1
+    entrypoint: ["/home/airflow/de1-venv/bin/python"]
+    command: ["src/setup_data.py"]
+    volumes:
+      - ./src:/opt/de1/src:ro
+      - ./data:/opt/de1/data
+
   # The mock transactions API (our "source system"). It reuses the image we build for
   # Airflow, because that already has FastAPI and uvicorn installed.
   api:
@@ -72,6 +86,9 @@ services:
     pull_policy: never  # built locally by the airflow service; never downloaded
     container_name: de1_api
     restart: unless-stopped
+    depends_on:
+      setup:
+        condition: service_completed_successfully
     working_dir: /opt/de1
     entrypoint: ["/home/airflow/de1-venv/bin/uvicorn"]
     command: ["src.api.mock_transactions_api:app", "--host", "0.0.0.0", "--port", "8000"]
