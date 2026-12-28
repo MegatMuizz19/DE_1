@@ -17,6 +17,20 @@ mock API -> extractor -> S3 bucket (landing) ---> load.py -> raw.transactions
               (ref.products, from load_reference.py, is the list of valid products)
 ```
 
+## Business questions
+
+**The data is synthetic.** I built the regional, category and seasonal patterns into the generator on
+purpose, so these findings show the method (question, query, answer, action), not a real market.
+The figures cover completed orders in 2025, on a fresh setup.
+
+| Question | Answer | What I would do next |
+|---|---|---|
+| Which region drives sales? | Central brings in 33.8% and North 24.8%, together 58.6%. West is lowest at 10.4%. | Protect stock and service in Central and North. Find out why West is low before spending on it. |
+| Which category drives sales? | Electronics earns the most (37.5% of sales). Clothing sells the most units (4,688, against 2,897 for Electronics). | Judge Electronics on revenue and Clothing on volume, and try bundles that add an Electronics item to a Clothing order. |
+| When do we sell most? | November and December bring in 24.0% of the year's sales. December alone is 13.0%. | Plan stock and staff for the peak from September or October. |
+
+![Metabase dashboard](docs/metabase_dashboard.png)
+
 ## Quick start
 
 You need only Git and Docker Desktop (or Docker Engine with Compose).
@@ -57,11 +71,8 @@ The default passwords in `docker-compose.yml` and `.env.example` are for this lo
 ## Dashboard (Phase 10)
 
 An optional [Metabase](https://www.metabase.com) dashboard shows completed sales from the marts.
-All data is synthetic.
-
-![Metabase dashboard](docs/metabase_dashboard.png)
-
-The monthly chart drops in January 2026 because that month is only partly filled.
+The answers it gives are in
+[Business questions](#business-questions).
 
 Run the pipeline first (see [Quick start](#quick-start)), then:
 
