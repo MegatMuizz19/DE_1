@@ -28,6 +28,11 @@ these later):
     shipping_cost is 0 for in_store sales
     region always matches the customer's home region
 
+Designed sales patterns (put there on purpose, so the dashboard has something to find):
+    - region: customers are unevenly spread (Central has the most, West the fewest)
+    - category: some are bought more often than others (see the *_WEIGHTS below)
+    - season: November and December are busier than the rest of the year
+
 Injected defects (the "answer key" is written to defect_report.json):
     - missing customer_id            - negative quantity
     - duplicate transaction_id       - malformed date formats
@@ -42,7 +47,7 @@ Run (from the project root): python src/data_generation/generate_synthetic_trans
 import json
 import os
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -62,6 +67,19 @@ NUM_PRODUCTS = 150
 NUM_STORES = 12
 
 VALID_REGIONS = ["North", "South", "East", "West", "Central"]
+# Same order as VALID_REGIONS: North, South, East, West, Central.
+REGION_WEIGHTS = [0.25, 0.18, 0.12, 0.10, 0.35]
+# How often each category is bought (how much it earns also depends on its prices).
+CATEGORY_WEIGHTS = {
+    "Electronics": 0.15,
+    "Home & Kitchen": 0.15,
+    "Clothing": 0.25,
+    "Beauty": 0.15,
+    "Sports": 0.10,
+    "Grocery": 0.20,
+}
+# January to December; 1.0 is a normal month.
+MONTH_WEIGHTS = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 1.8]
 PAYMENT_METHODS = ["credit_card", "debit_card", "cash", "e_wallet"]
 SALES_CHANNELS = ["online", "in_store", "mobile_app"]
 CHANNEL_WEIGHTS = [0.45, 0.35, 0.20]
@@ -137,7 +155,7 @@ def generate_customers(n: int) -> list[dict]:
                 "customer_name": name,
                 "customer_email": f"{local_part}{i}@{fake.free_email_domain()}",
                 "customer_segment": random.choices(CUSTOMER_SEGMENTS, SEGMENT_WEIGHTS)[0],
-                "region": random.choice(VALID_REGIONS),
+                "region": random.choices(VALID_REGIONS, REGION_WEIGHTS)[0],
             }
         )
     return customers
@@ -161,19 +179,30 @@ def generate_products(n: int) -> list[dict]:
     return products
 
 
+def random_sale_time() -> datetime:
+    """A moment in 2025; busier months are picked more often."""
+    month = random.choices(range(1, 13), MONTH_WEIGHTS)[0]
+    start = datetime(2025, month, 1)
+    end = datetime(2025 + month // 12, month % 12 + 1, 1)  # first day of the next month
+    return start + timedelta(seconds=random.randrange(int((end - start).total_seconds())))
+
+
 def generate_clean_transactions() -> pd.DataFrame:
     customers = generate_customers(NUM_CUSTOMERS)
     products = generate_products(NUM_PRODUCTS)
     store_ids = [f"S{str(i).zfill(3)}" for i in range(1, NUM_STORES + 1)]
 
-    start_date = datetime(2025, 1, 1)
-    end_date = datetime(2025, 12, 31)
+    # Pick the category first (weighted), then any product in it.
+    by_category = {c: [p for p in products if p["category"] == c] for c in CATEGORIES}
+    category_names = [c for c in CATEGORIES if by_category[c]]
+    category_weights = [CATEGORY_WEIGHTS[c] for c in category_names]
 
     rows = []
     for i in range(1, NUM_TRANSACTIONS + 1):
         customer = random.choice(customers)
-        product = random.choice(products)
-        txn_date = fake.date_time_between(start_date=start_date, end_date=end_date)
+        category = random.choices(category_names, category_weights)[0]
+        product = random.choice(by_category[category])
+        txn_date = random_sale_time()
 
         channel = random.choices(SALES_CHANNELS, CHANNEL_WEIGHTS)[0]
         is_in_store = channel == "in_store"
