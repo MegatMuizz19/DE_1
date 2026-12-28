@@ -1,0 +1,78 @@
+# Checks every push: code style, tests, and a full dbt build on freshly generated data.
+name: CI
+
+on:
+  push:
+  workflow_dispatch:  # also adds a "Run workflow" button on the Actions page
+
+permissions:
+  contents: read  # the workflow only needs to read the code
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+
+    # A temporary PostgreSQL, the same version as docker-compose.yml.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: de_user
+          POSTGRES_PASSWORD: de_password
+          POSTGRES_DB: retail
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U de_user -d retail"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    # Throwaway values for this temporary database, not real secrets.
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: retail
+      POSTGRES_USER: de_user
+      POSTGRES_PASSWORD: de_password
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"  # same as the Airflow image
+          cache: pip
+
+      - name: Install the project
+        run: pip install -e ".[dev]" -c airflow/constraints.txt
+
+      - name: Lint with ruff
+        run: ruff check .
+
+      # Database tests skip themselves when Postgres is unreachable.
+      # In CI a skip means something is broken, so fail on it.
+      - name: Run tests
+        shell: bash
+        run: |
+          pytest -rs | tee pytest.log
+          if grep -q "^SKIPPED" pytest.log; then
+            echo "Some tests were skipped. Is Postgres running?"
+            exit 1
+          fi
+
+      # The same steps as the pipeline, without S3: generate, serve, extract, load.
+      - name: Load sample data
+        run: |
+          python src/setup_data.py
+          uvicorn mock_transactions_api:app --app-dir src/api --port 8000 > api.log 2>&1 &
+          curl --silent --fail --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8000/health
+          python src/ingestion/extract_from_api.py --full --local-only
+          python src/load.py --init-schema --source local
+          psql "host=localhost user=de_user dbname=retail" -v ON_ERROR_STOP=1 -f sql/003_ref_schema.sql
+          python src/load_reference.py
+        env:
+          PGPASSWORD: de_password
+
+      - name: dbt build
+        run: dbt build --project-dir dbt --profiles-dir dbt

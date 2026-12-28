@@ -1,5 +1,7 @@
 # DE_1 — Retail Sales Data Engineering Platform
 
+[![CI](https://github.com/MegatMuizz19/DE_1/actions/workflows/ci.yml/badge.svg)](https://github.com/MegatMuizz19/DE_1/actions/workflows/ci.yml)
+
 CSV/JSON -> Python -> mock API -> incremental extraction -> PostgreSQL `raw` -> dbt: staging -> intermediate -> marts (Phases 0-6), run by Apache Airflow (Phase 7),
 all started with Docker Compose (Phase 8), with an optional Metabase dashboard (Phase 10).
 Extracted batches land in an S3 bucket (a local stand-in) before they are loaded.
@@ -304,6 +306,12 @@ Database tests are skipped if Postgres is not running. `tests/test_dbt_pipeline.
 throwaway database (`retail_test`), loads 5,000 dirty rows, runs dbt and compares the result with
 the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S3.
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push. On a fresh machine with its own PostgreSQL it runs
+`ruff`, then `pytest` (a skipped test counts as a failure), then generates sample data, loads it
+through the mock API and runs `dbt build`. The S3 upload is left out there; S3 code is tested with `moto`.
+
 ## Layout
 
 | Path | Purpose |
@@ -317,6 +325,7 @@ the generator's answer key (`defect_report.json`). S3 tests use `moto`, a fake S
 | `src/load_reference.py` | Loads the valid-product list into `ref.products` |
 | `airflow/` | Airflow image (`Dockerfile`) and workflows (`dags/`) |
 | `dbt/` | dbt project: models, data tests, unit tests and documentation |
+| `.github/workflows/` | CI checks run on every push |
 | `docs/` | Images used in this README |
 | `metabase/` | Database and read-only login setup for the dashboard |
 | `sql/` | DDL: `001` raw (+ watermark), `003` ref (run automatically on first container start) |
